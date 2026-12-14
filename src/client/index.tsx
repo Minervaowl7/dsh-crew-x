@@ -20,20 +20,30 @@ import {
   dueProcProbes,
   ghostPidOf,
   reconcileGhosts,
+  type GhostEntry,
 } from './jobs-view';
 import { API, readGhosts, S, useCollapseSection, writeGhosts } from './styles';
 import {
   patchForModelChange,
   patchForProviderChange,
   resolveEffectiveBinding,
+  type ProbeResult,
   type ProviderCatalogEntry,
   type TierName,
   type TierProbeState,
 } from './tier-binding-view';
+import {
+  errorMessage,
+  type CrewConfig,
+  type DshClientContext,
+  type InstallStatus,
+  type JobRecord,
+  type PersistentSession,
+} from './types';
 
 export const inject = ['slots', 'locale'];
 
-function WorkersPanel({ ctx }: { ctx: any }) {
+function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
   const locale = useSyncExternalStore(
     (notify: () => void) => ctx.on('locale/change', notify),
     () => ctx.locale.getLocale().active,
@@ -41,8 +51,8 @@ function WorkersPanel({ ctx }: { ctx: any }) {
   );
   const copy = COPY[locale === 'zh' ? 'zh' : 'en'];
 
-  const [jobs, setJobs] = useState<any[]>([]); // live snapshot from /jobs
-  const [ghosts, setGhosts] = useState<Record<string, any>>(() => readGhosts());
+  const [jobs, setJobs] = useState<JobRecord[]>([]); // live snapshot from /jobs
+  const [ghosts, setGhosts] = useState<Record<string, GhostEntry>>(() => readGhosts());
 
   // WPC14: proc-alive probe results for pid-carrying ghost tombstones, keyed
   // by job id. alive: null = probe failed / hub unreachable - it must never
@@ -53,7 +63,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
 
   // Opt-in persistent sessions (Batch 4): the hub's live session pool
   // (GET /sessions) rides the existing 3s jobs tick instead of a second timer.
-  const [sessions, setSessions] = useState<any[]>([]);
+  const [sessions, setSessions] = useState<PersistentSession[]>([]);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [sessionsError, setSessionsError] = useState('');
   // Close failures live apart from sessionsError: the 3s poll clears that one on
@@ -63,7 +73,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
   const [closingSessions, setClosingSessions] = useState<Record<string, boolean>>({});
 
   const [jobsLoaded, setJobsLoaded] = useState(false); // first OK snapshot arrived
-  const [status, setStatus] = useState<any>(null);
+  const [status, setStatus] = useState<InstallStatus | null>(null);
   const [presetRoster, setPresetRoster] = useState<{ defaultId?: string; presets: Array<{ id: string; name?: string; trust?: string }> }>({ presets: [] });
   // Labels are built at render, not at fetch, so they follow a locale switch.
   // A shipped preset's file carries its Chinese name only; the host localizes
@@ -96,7 +106,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
   const [agyAllowDispatch, setAgyAllowDispatch] = useState(false);
   const agyPermInitRef = useRef(false);
   const [agyCopyState, setAgyCopyState] = useState<string | null>(null);
-  const agyCopyTimerRef = useRef<any>(null);
+  const agyCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Deliberately no default dispatch-target select here: CLI backends stay
   // opt-in per call via the worker argument. Re-adding a default would
   // silently re-route every unqualified dispatch to a CLI backend.
@@ -107,14 +117,14 @@ function WorkersPanel({ ctx }: { ctx: any }) {
    * the running instance does not have yet, which answers 404/405 with an empty
    * body. Report that as "restart DSH" instead of a JSON parse error.
    */
-  const readJson = useCallback(async (res: Response, path: string) => {
+  const readJson = useCallback(async <T,>(res: Response, path: string): Promise<T> => {
     const text = await res.text();
     if (text === '') {
       throw new Error(res.status === 404 || res.status === 405
         ? `${copy.staleHub}（${path} → HTTP ${res.status}）`
         : copy.emptyResponse(path, res.status));
     }
-    try { return JSON.parse(text); } catch { throw new Error(copy.badJson(path, text.slice(0, 160))); }
+    try { return JSON.parse(text) as T; } catch { throw new Error(copy.badJson(path, text.slice(0, 160))); }
   }, [copy]);
 
   /** Every request carries the active locale: the panel is the authority on it
@@ -123,11 +133,11 @@ function WorkersPanel({ ctx }: { ctx: any }) {
     (path: string) => `${API}${path}${path.includes('?') ? '&' : '?'}lang=${locale === 'zh' ? 'zh' : 'en'}`,
     [locale],
   );
-  const get = useCallback(async (path: string, signal?: AbortSignal) => readJson(await fetch(withLang(path), {
+  const get = useCallback(async <T,>(path: string, signal?: AbortSignal): Promise<T> => readJson<T>(await fetch(withLang(path), {
     cache: 'no-store',
     ...(signal ? { signal } : {}),
   }), path), [readJson, withLang]);
-  const post = useCallback(async (path: string, body: any, signal?: AbortSignal) => readJson(await fetch(withLang(path), {
+  const post = useCallback(async <T,>(path: string, body: object, signal?: AbortSignal): Promise<T> => readJson<T>(await fetch(withLang(path), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...body, lang: locale === 'zh' ? 'zh' : 'en' }),
@@ -141,7 +151,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
   // the persistent ghost registry, so a running job that disappears without
   // reaching a terminal state is rendered as orphaned instead of vanishing.
   useEffect(() => { writeGhosts(ghosts); }, [ghosts]);
-  const mergeJobs = useCallback((fresh: any[]) => {
+  const mergeJobs = useCallback((fresh: JobRecord[]) => {
     setJobs(fresh);
     setJobsLoaded(true);
     setGhosts((g) => reconcileGhosts(fresh, g, Date.now()));
@@ -153,7 +163,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
     let alive: boolean | null = null;
     try {
       const res = await fetch(withLang(`/proc-alive?pid=${pid}`), { cache: 'no-store' });
-      const body = await res.json().catch(() => null);
+      const body = await res.json().catch(() => null) as { ok?: boolean; alive?: boolean } | null;
       alive = res.ok && body?.ok !== false && typeof body?.alive === 'boolean' ? body.alive : null;
     } catch { alive = null; } // hub unreachable / restarting: hide the badge
     setProcProbe((s) => ({ ...s, [id]: { at: Date.now(), alive } }));
@@ -183,7 +193,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ pid: p.pid, ...(p.pgid === null ? {} : { pgid: p.pgid }), lang: locale === 'zh' ? 'zh' : 'en' }),
       });
-      const body = await res.json().catch(() => null);
+      const body = await res.json().catch(() => null) as { ok?: boolean; signal?: string; alreadyGone?: boolean; error?: string } | null;
       if (res.ok && body?.ok !== false && typeof body?.signal === 'string') {
         setNotice(body.alreadyGone ? copy.procKillAlreadyGone : copy.procKillDone);
         // Server confirmed the kill: drop the badge immediately, then re-probe
@@ -194,8 +204,8 @@ function WorkersPanel({ ctx }: { ctx: any }) {
         setNotice(String(body?.error ?? `HTTP ${res.status}`));
         setProcProbe((s) => ({ ...s, [id]: { at: Date.now(), alive: true } }));
       }
-    } catch (e: any) {
-      setNotice(String(e?.message ?? e));
+    } catch (e) {
+      setNotice(errorMessage(e));
     } finally {
       setKilling((s) => ({ ...s, [id]: false }));
     }
@@ -203,11 +213,16 @@ function WorkersPanel({ ctx }: { ctx: any }) {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [j, s, c, pr] = await Promise.all([get('/jobs'), get('/install/status'), get('/config'), get('/presets')]);
+      const [j, s, c, pr] = await Promise.all([
+        get<{ ok?: boolean; jobs?: JobRecord[] }>('/jobs'),
+        get<{ ok?: boolean; status?: InstallStatus }>('/install/status'),
+        get<{ ok?: boolean; config?: CrewConfig; hubUrl?: string }>('/config'),
+        get<{ ok?: boolean; defaultId?: string; presets?: Array<{ id: string; name?: string; trust?: string }> }>('/presets'),
+      ]);
       if (j.ok) mergeJobs(j.jobs ?? []);
-      if (s.ok) {
+      if (s.ok && s.status) {
         setStatus(s.status);
-        if (!agyPermInitRef.current && s.status?.agy) {
+        if (!agyPermInitRef.current && s.status.agy) {
           agyPermInitRef.current = true;
           const init = agyInitialPermissionSelection(s.status.agy);
           setAgyAllowSafe(init.allowSafe);
@@ -215,7 +230,8 @@ function WorkersPanel({ ctx }: { ctx: any }) {
         }
       }
       if (c.ok) {
-        setConfig((prev: any) => prev ?? c.config);
+        const loadedConfig = c.config;
+        if (loadedConfig) setConfig((prev) => prev ?? loadedConfig);
         // Hub GET /config returns { ok, config, hubUrl }; use it instead of
         // the browser origin so DSH Desktop never shows dsh-app://app.
         setHubUrl(typeof c.hubUrl === 'string' && c.hubUrl.trim() !== '' ? c.hubUrl.trim() : null);
@@ -232,7 +248,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
   const refreshSessions = useCallback(async () => {
     const seq = ++sessionsSeqRef.current;
     try {
-      const r = await get('/sessions');
+      const r = await get<{ ok?: boolean; sessions?: PersistentSession[]; error?: string }>('/sessions');
       if (sessionsSeqRef.current !== seq) return; // a newer request already won
       if (r?.ok) {
         setSessions(Array.isArray(r.sessions) ? r.sessions : []);
@@ -240,9 +256,9 @@ function WorkersPanel({ ctx }: { ctx: any }) {
       } else {
         setSessionsError(String(r?.error ?? 'unknown error'));
       }
-    } catch (e: any) {
+    } catch (e) {
       if (sessionsSeqRef.current !== seq) return;
-      setSessionsError(String(e?.message ?? e));
+      setSessionsError(errorMessage(e));
     } finally {
       if (sessionsSeqRef.current === seq) setSessionsLoaded(true);
     }
@@ -258,7 +274,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
     setClosingSessions((s) => ({ ...s, [sessionId]: true }));
     const fail = (msg: string) => setSessionCloseError(copy.sessionCloseFailed(msg));
     try {
-      const r = await post(`/sessions/${encodeURIComponent(sessionId)}/close`, { reason: 'panel-close' });
+      const r = await post<{ ok?: boolean; closed?: boolean; error?: string }>(`/sessions/${encodeURIComponent(sessionId)}/close`, { reason: 'panel-close' });
       const outcome = closeOutcomeOf(r, 'unknown error');
       if (outcome.closed) {
         setNotice(copy.sessionCloseDone(sessionId));
@@ -267,8 +283,8 @@ function WorkersPanel({ ctx }: { ctx: any }) {
       } else {
         fail(outcome.error);
       }
-    } catch (e: any) {
-      fail(String(e?.message ?? e));
+    } catch (e) {
+      fail(errorMessage(e));
     } finally {
       setClosingSessions((s) => ({ ...s, [sessionId]: false }));
     }
@@ -282,16 +298,16 @@ function WorkersPanel({ ctx }: { ctx: any }) {
     setProvidersLoading(true);
     setProvidersError('');
     try {
-      const r = await get('/providers', controller.signal);
+      const r = await get<{ ok?: boolean; providers?: ProviderCatalogEntry[]; error?: string }>('/providers', controller.signal);
       if (providersSeqRef.current !== seq) return;
       if (r.ok) {
         setProviderCatalog(Array.isArray(r.providers) ? r.providers : []);
       } else {
         setProvidersError(String(r.error ?? 'unknown error'));
       }
-    } catch (e: any) {
+    } catch (e) {
       if (providersSeqRef.current !== seq) return;
-      setProvidersError(String(e?.message ?? e));
+      setProvidersError(errorMessage(e));
     } finally {
       if (providersAbortRef.current === controller) {
         providersAbortRef.current = null;
@@ -309,7 +325,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
     // One shared tick: the jobs feed and the persistent-session pool refresh
     // together, so the panel never runs two independent polling timers.
     const timer = setInterval(() => {
-      void get('/jobs').then((j) => { if (j.ok) mergeJobs(j.jobs ?? []); }).catch(() => {});
+      void get<{ ok?: boolean; jobs?: JobRecord[] }>('/jobs').then((j) => { if (j.ok) mergeJobs(j.jobs ?? []); }).catch(() => {});
       void refreshSessions();
     }, 3000);
     return () => {
@@ -327,7 +343,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
     tierProbeAbortRef.current.pro?.abort();
     tierProbeAbortRef.current.flash = null;
     tierProbeAbortRef.current.pro = null;
-    clearTimeout(agyCopyTimerRef.current);
+    if (agyCopyTimerRef.current !== null) clearTimeout(agyCopyTimerRef.current);
   }, []);
 
   const copyAgyRules = useCallback(async (key: string, value: string) => {
@@ -354,30 +370,30 @@ function WorkersPanel({ ctx }: { ctx: any }) {
     }
     if (ok) {
       setAgyCopyState(key);
-      clearTimeout(agyCopyTimerRef.current);
+      if (agyCopyTimerRef.current !== null) clearTimeout(agyCopyTimerRef.current);
       agyCopyTimerRef.current = setTimeout(() => setAgyCopyState(null), 1800);
     } else {
       setNotice(copy.copyFailed);
     }
   }, [copy]);
 
-  const act = useCallback(async (target: string, confirmName?: string, extraBody?: Record<string, any>) => {
+  const act = useCallback(async (target: string, confirmName?: string, extraBody?: Record<string, unknown>) => {
     if (confirmName && !window.confirm(copy.confirmRestore(confirmName))) return;
     setBusy(true); setNotice(copy.working);
     try {
-      const r = await post('/install', { target, ...(extraBody ?? {}) });
+      const r = await post<{ ok?: boolean; actions?: string[]; error?: string }>('/install', { target, ...(extraBody ?? {}) });
       if (r.ok === false) throw new Error(r.error);
       setNotice((r.actions ?? []).join('；'));
-      const s = await get('/install/status');
-      if (s.ok) {
+      const s = await get<{ ok?: boolean; status?: InstallStatus }>('/install/status');
+      if (s.ok && s.status) {
         setStatus(s.status);
         if (target === 'agy' || target === 'agy-uninstall') {
-          const nextSel = agyInitialPermissionSelection(s.status?.agy);
+          const nextSel = agyInitialPermissionSelection(s.status.agy);
           setAgyAllowSafe(nextSel.allowSafe);
           setAgyAllowDispatch(nextSel.allowDispatch);
         }
       }
-    } catch (e: any) { setNotice(String(e?.message ?? e)); } finally { setBusy(false); }
+    } catch (e) { setNotice(errorMessage(e)); } finally { setBusy(false); }
   }, [post, get, copy]);
 
   const clearTierProbe = (tier: TierName) => {
@@ -398,14 +414,14 @@ function WorkersPanel({ ctx }: { ctx: any }) {
     }
     clearTierProbe(tier);
     const patch = patchForProviderChange(tier, nextProvider, providerCatalog, config);
-    setConfig((c: any) => ({ ...c, ...patch }));
+    setConfig((c) => (c ? { ...c, ...patch } : c));
     void applyPatch(patch);
   };
   const onTierModelChange = (tier: TierName, nextModel: string) => {
     if (!config) return;
     clearTierProbe(tier);
     const patch = patchForModelChange(tier, nextModel);
-    setConfig((c: any) => ({ ...c, ...patch }));
+    setConfig((c) => (c ? { ...c, ...patch } : c));
     void applyPatch(patch);
   };
   const commitTierCustomModel = (expectedId?: number) => {
@@ -442,7 +458,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
 
       const timeoutId = setTimeout(() => controller.abort(), 25_000);
       try {
-        const r = await post('/worker-probe', { provider: binding.provider, model: binding.model }, controller.signal);
+        const r = await post<{ ok?: boolean; result?: ProbeResult; error?: string }>('/worker-probe', { provider: binding.provider, model: binding.model }, controller.signal);
         if (superseded()) return;
         setTierProbe((prev) => ({
           ...prev,
@@ -450,7 +466,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
             ? { busy: false, provider: binding.provider, model: binding.model, result: r.result }
             : { busy: false, provider: binding.provider, model: binding.model, error: String(r.error ?? 'probe failed') },
         }));
-      } catch (e: any) {
+      } catch (e) {
         if (superseded()) return;
         setTierProbe((prev) => ({
           ...prev,
@@ -458,7 +474,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
             busy: false,
             provider: binding.provider,
             model: binding.model,
-            error: controller.signal.aborted ? copy.probeTimeout : String(e?.message ?? e),
+            error: controller.signal.aborted ? copy.probeTimeout : errorMessage(e),
           },
         }));
       } finally {
@@ -567,7 +583,7 @@ function WorkersPanel({ ctx }: { ctx: any }) {
   );
 }
 
-export function apply(ctx: any): void {
+export function apply(ctx: DshClientContext): void {
   let runningCount = 0;
   ctx.slots.inject('settings.section', () => {
     let dispose = register();
@@ -592,10 +608,10 @@ export function apply(ctx: any): void {
     const poll = async () => {
       if (document.visibilityState !== 'visible') return;
       try {
-        const r = await (await fetch(`${API}/jobs`, { cache: 'no-store' })).json();
+        const r = await (await fetch(`${API}/jobs`, { cache: 'no-store' })).json() as { ok?: boolean; jobs?: JobRecord[] };
         // WPC10: jobs whose writer process is already gone are orphans, not
         // live work — do not let them inflate the badge.
-        const n = r.ok ? (r.jobs ?? []).filter((j: any) => j.status === 'running' && j.originWriterAlive !== false).length : 0;
+        const n = r.ok ? (r.jobs ?? []).filter((j) => j.status === 'running' && j.originWriterAlive !== false).length : 0;
         if (n !== runningCount) {
           runningCount = n;
           dispose(); dispose = register(); // slots/changed → nav re-renders the label

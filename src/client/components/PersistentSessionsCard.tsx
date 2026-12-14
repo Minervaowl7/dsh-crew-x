@@ -14,6 +14,7 @@ export function PersistentSessionsCard({ copy, cfg }: { copy: Copy; cfg: CrewCon
     idleMinutesSaved,
     commitIdleMinutes,
   } = cfg;
+  if (!config) return null;
 
   return (
     <CardBlock
@@ -42,7 +43,7 @@ export function PersistentSessionsCard({ copy, cfg }: { copy: Copy; cfg: CrewCon
               value={idleMinutesDraft ?? String(idleMinutesSaved)}
               onChange={(e) => { setIdleMinutesDraft(e.target.value); setIdleMinutesError(''); }}
               onBlur={commitIdleMinutes}
-              onKeyDown={(e: any) => {
+              onKeyDown={(e) => {
                 if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
                 if (e.key === 'Escape') { e.preventDefault(); setIdleMinutesDraft(null); setIdleMinutesError(''); }
               }}

@@ -9,8 +9,10 @@ import {
   statusInfoOf,
   workspaceKey,
   workspaceLocks,
+  type GhostEntry,
 } from '../jobs-view';
 import { elapsed, ktok, S, sourceLabel } from '../styles';
+import type { JobRecord } from '../types';
 import { WorkspaceGroup } from './WorkspaceGroup';
 
 export function JobsBoard({
@@ -24,9 +26,9 @@ export function JobsBoard({
   killGhostProc,
 }: {
   copy: Copy;
-  jobs: any[];
+  jobs: JobRecord[];
   jobsLoaded: boolean;
-  ghosts: Record<string, any>;
+  ghosts: Record<string, GhostEntry>;
   procProbe: Record<string, { at: number; alive: boolean | null }>;
   killing: Record<string, boolean>;
   dismissGhost: (id: string) => void;
@@ -41,7 +43,7 @@ export function JobsBoard({
   /** One job row: status (with orphan/stall labeling), progress, tokens and a
    * single-line task cell (WPC13). A persistent turn also carries its
    * "↻ <session> #<turn>" badge; one-shot rows are unchanged. */
-  const renderJobRow = (job: any) => {
+  const renderJobRow = (job: JobRecord) => {
     const ghostRow = !!ghosts[job.id] && !jobs.some((l) => l?.id === job.id);
     const info = statusInfoOf(job, copy);
     const pb = procBadgeOf(job, procProbe[job.id]);
@@ -67,11 +69,11 @@ export function JobsBoard({
         <td style={{ ...S.tight, ...S.mono }}>{job.tokens ? `${ktok(job.tokens.input)}/${ktok(job.tokens.output)}` : '-'}</td>
         <td
           style={{ ...S.cell, position: 'relative' }}
-          onMouseEnter={(e: any) => {
+          onMouseEnter={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             setHoverTask({
               id: job.id,
-              text: job.task,
+              text: job.task ?? '',
               right: Math.max(8, window.innerWidth - rect.right),
               top: rect.bottom + 4,
               bottom: window.innerHeight - rect.top + 4,
@@ -82,14 +84,14 @@ export function JobsBoard({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
             {sessionTag !== '' && (
-              <span title={copy.sessionTagTip(job.sessionId, job.turnIndex)}
+              <span title={copy.sessionTagTip(job.sessionId ?? '', job.turnIndex)}
                 style={{ flexShrink: 0, ...S.mono, fontSize: 11, color: '#4a9eff', whiteSpace: 'nowrap', padding: '0 6px', borderRadius: 99, border: '1px solid rgba(74,158,255,0.5)' }}>
                 {sessionTag}
               </span>
             )}
             <div style={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.45, fontSize: 12.5 }}>
               {job.task}
-              {job.status === 'needs_input' && <div style={{ whiteSpace: 'normal', color: '#d29922', marginTop: 4 }}>{(job.questions ?? []).map((q: any) => q.question).join(' · ')}</div>}
+              {job.status === 'needs_input' && <div style={{ whiteSpace: 'normal', color: '#d29922', marginTop: 4 }}>{(job.questions ?? []).map((q) => q.question).join(' · ')}</div>}
             </div>
             {pb && (
               <>
@@ -99,7 +101,7 @@ export function JobsBoard({
                 </span>
                 <button type="button" disabled={!!killing[job.id]} title={copy.procKillTip(pb.pid)}
                   style={{ flexShrink: 0, fontSize: 11, padding: '0 8px', borderRadius: 99, border: '1px solid rgba(240,136,62,0.65)', background: 'transparent', color: '#f0883e', cursor: 'pointer', whiteSpace: 'nowrap' }}
-                  onClick={(e: any) => { e.stopPropagation(); void killGhostProc(job.id); }}>
+                  onClick={(e) => { e.stopPropagation(); void killGhostProc(job.id); }}>
                   {killing[job.id] ? copy.procKilling : copy.procKill}
                 </button>
               </>

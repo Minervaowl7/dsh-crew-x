@@ -2,6 +2,14 @@ import { useState } from 'react';
 import { VISION_MODELS, type Copy } from '../copy';
 import type { CrewConfigState } from '../hooks/useCrewConfig';
 import { S } from '../styles';
+import {
+  errorMessage,
+  type ClientGetFn,
+  type ClientPostFn,
+  type CrewConfig,
+  type CustomProvider,
+  type ProviderTestStep,
+} from '../types';
 import { CustomSelect } from './CustomSelect';
 import { CardBlock } from './SettingsPrimitives';
 
@@ -33,20 +41,22 @@ export function MultimodalCard({
   busy: boolean;
   setBusy: (v: boolean) => void;
   setNotice: (msg: string) => void;
-  get: (path: string, signal?: AbortSignal) => Promise<any>;
-  post: (path: string, body: any, signal?: AbortSignal) => Promise<any>;
+  get: ClientGetFn;
+  post: ClientPostFn;
 }) {
   const { config, setConfig, applyPatch, field } = cfg;
   const [dynModels, setDynModels] = useState<Record<string, Array<{ value: string; label?: string }>>>({});
   const [provForm, setProvForm] = useState<ProviderFormState | null>(null);
   const [modelAdd, setModelAdd] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<{ key: string; ok?: boolean; steps?: any[]; error?: string; busy: boolean } | null>(null);
+  const [testResult, setTestResult] = useState<{ key: string; ok?: boolean; steps?: ProviderTestStep[]; error?: string; busy: boolean } | null>(null);
 
-  const customProviders: any[] = config?.custom_providers ?? [];
-  const extraModels: Record<string, string[]> = config?.extra_models ?? {};
-  const provType = (p: any): 'api' | 'cli' => p.type ?? ((p.vision_command || p.imagegen_command) ? 'cli' : 'api');
-  const canSee = (p: any) => (provType(p) === 'cli' ? !!p.vision_command : !!p.base_url && (p.models?.length ?? 0) > 0);
-  const canDraw = (p: any) => (provType(p) === 'cli' ? !!p.imagegen_command : !!p.base_url && !!String(p.imagegen_model ?? '').trim());
+  if (!config) return null;
+
+  const customProviders: CustomProvider[] = config.custom_providers ?? [];
+  const extraModels: Record<string, string[]> = config.extra_models ?? {};
+  const provType = (p: CustomProvider): 'api' | 'cli' => p.type ?? ((p.vision_command || p.imagegen_command) ? 'cli' : 'api');
+  const canSee = (p: CustomProvider) => (provType(p) === 'cli' ? !!p.vision_command : !!p.base_url && (p.models?.length ?? 0) > 0);
+  const canDraw = (p: CustomProvider) => (provType(p) === 'cli' ? !!p.imagegen_command : !!p.base_url && !!String(p.imagegen_model ?? '').trim());
 
   const visionProviderOptions = [
     { value: 'claude-code' }, { value: 'codex' }, { value: 'grok' }, { value: 'agy' },
@@ -76,7 +86,7 @@ export function MultimodalCard({
     const p = config.vision_provider;
     const cur = extraModels[p] ?? [];
     const nextExtra = { ...extraModels, [p]: cur.includes(m) ? cur : [...cur, m] };
-    setConfig((c: any) => ({ ...c, extra_models: nextExtra, vision_model: m }));
+    setConfig((c) => (c ? { ...c, extra_models: nextExtra, vision_model: m } : c));
     void applyPatch({ extra_models: nextExtra, vision_model: m });
   };
 
@@ -86,7 +96,7 @@ export function MultimodalCard({
     const m = config.vision_model;
     const nextExtra = { ...extraModels, [p]: (extraModels[p] ?? []).filter((x) => x !== m) };
     const fallback = visionModelOptions.find((o) => o.value !== m)?.value ?? 'default';
-    setConfig((c: any) => ({ ...c, extra_models: nextExtra, vision_model: fallback }));
+    setConfig((c) => (c ? { ...c, extra_models: nextExtra, vision_model: fallback } : c));
     void applyPatch({ extra_models: nextExtra, vision_model: fallback });
   };
 
@@ -110,7 +120,7 @@ export function MultimodalCard({
       let n = 2;
       while (RESERVED_IDS.includes(id) || customProviders.some((p) => p.id === id)) id = `${base}-${n++}`;
     }
-    const entry = provForm.type === 'api'
+    const entry: CustomProvider = provForm.type === 'api'
       ? {
         id, name, type: 'api', models,
         base_url: provForm.base_url.trim(),
@@ -125,13 +135,13 @@ export function MultimodalCard({
     setProvForm(null);
   };
 
-  const runProviderTest = (key: string, entry: any) => {
+  const runProviderTest = (key: string, entry: CustomProvider) => {
     setTestResult({ key, busy: true });
-    void post('/provider-test', entry)
-      .then((r) => setTestResult(r.ok
+    void post<{ ok?: boolean; result?: { ok: boolean; steps?: ProviderTestStep[] }; error?: string }>('/provider-test', entry)
+      .then((r) => setTestResult(r.ok && r.result
         ? { key, busy: false, ok: r.result.ok, steps: r.result.steps }
         : { key, busy: false, ok: false, error: r.error }))
-      .catch((e) => setTestResult({ key, busy: false, ok: false, error: String(e?.message ?? e) }));
+      .catch((e) => setTestResult({ key, busy: false, ok: false, error: errorMessage(e) }));
   };
 
   /** Shared renderer for a test outcome under the button that triggered it. */
@@ -144,7 +154,7 @@ export function MultimodalCard({
           {testResult.ok ? `✓ ${copy.testPass}` : `✗ ${copy.testFail}`}
         </span>
         {testResult.error && <span style={{ opacity: 0.7, wordBreak: 'break-all' as const }}>{testResult.error}</span>}
-        {(testResult.steps ?? []).map((st: any, i: number) => (
+        {(testResult.steps ?? []).map((st, i) => (
           <span key={i} style={{ opacity: 0.7, wordBreak: 'break-all' as const }}>
             <span style={{ color: st.ok ? '#3fb950' : '#f85149' }}>{st.ok ? '✓' : '✗'}</span> {st.name}: {st.detail}
           </span>
@@ -155,10 +165,10 @@ export function MultimodalCard({
 
   const deleteProvider = (id: string) => {
     if (!config) return;
-    const patch: any = { custom_providers: customProviders.filter((p) => p.id !== id) };
+    const patch: Partial<CrewConfig> = { custom_providers: customProviders.filter((p) => p.id !== id) };
     if (config.vision_provider === id) { patch.vision_provider = 'claude-code'; patch.vision_model = 'haiku'; }
     if (config.imagegen_provider === id) patch.imagegen_provider = 'codex';
-    setConfig((c: any) => ({ ...c, ...patch }));
+    setConfig((c) => (c ? { ...c, ...patch } : c));
     void applyPatch(patch);
   };
 
@@ -176,11 +186,12 @@ export function MultimodalCard({
                   const custom = customProviders.find((c) => c.id === p);
                   const m = custom ? (custom.models?.[0] ?? 'default') : (VISION_MODELS[p] ?? ['default'])[0];
                   setModelAdd(null);
-                  setConfig((c: any) => ({ ...c, vision_provider: p, vision_model: m }));
+                  setConfig((c) => (c ? { ...c, vision_provider: p, vision_model: m } : c));
                   void applyPatch({ vision_provider: p, vision_model: m });
                   if ((p === 'grok' || p === 'agy') && !dynModels[p]) {
-                    void get(`/vision-models?provider=${p}`).then((r) => {
-                      if (r.ok) setDynModels((d) => ({ ...d, [p]: r.models }));
+                    void get<{ ok?: boolean; models?: Array<{ value: string; label?: string }> }>(`/vision-models?provider=${p}`).then((r) => {
+                      const models = r.models;
+                      if (r.ok && models) setDynModels((d) => ({ ...d, [p]: models }));
                     }).catch(() => {});
                   }
                 }}
@@ -201,7 +212,7 @@ export function MultimodalCard({
                     placeholder={copy.modelPlaceholder}
                     onChange={(e) => setModelAdd(e.target.value)}
                     onBlur={commitModelAdd}
-                    onKeyDown={(e: any) => {
+                    onKeyDown={(e) => {
                       if (e.key === 'Enter') e.currentTarget.blur();
                       if (e.key === 'Escape') setModelAdd(null);
                     }}
@@ -216,8 +227,11 @@ export function MultimodalCard({
                     onClick={() => {
                       const p = config.vision_provider;
                       setBusy(true);
-                      void get(`/vision-models?provider=${p}&refresh=1`)
-                        .then((r) => { if (r.ok) setDynModels((d) => ({ ...d, [p]: r.models })); })
+                      void get<{ ok?: boolean; models?: Array<{ value: string; label?: string }> }>(`/vision-models?provider=${p}&refresh=1`)
+                        .then((r) => {
+                          const models = r.models;
+                          if (r.ok && models) setDynModels((d) => ({ ...d, [p]: models }));
+                        })
                         .catch(() => {})
                         .finally(() => setBusy(false));
                     }}
@@ -273,7 +287,7 @@ export function MultimodalCard({
                   onClick={() => { if (confirm(copy.confirmDeleteProvider(p.name || p.id))) deleteProvider(p.id); }}>{copy.del}</button>
               </div>
             ))}
-            {customProviders.some((p) => testResult?.key === `row:${p.id}`) && testReport(testResult!.key)}
+            {customProviders.some((p) => testResult?.key === `row:${p.id}`) && testResult && testReport(testResult.key)}
             {provForm === null ? (
               <div>
                 <button style={S.btn} onClick={() => setProvForm({

@@ -1,6 +1,7 @@
 import type { Copy } from '../copy';
 import { abbrevPath, shortSessionId, timeAgo } from '../jobs-view';
 import { S } from '../styles';
+import type { PersistentSession } from '../types';
 
 export function ActiveSessionsPanel({
   copy,
@@ -14,7 +15,7 @@ export function ActiveSessionsPanel({
   closeSession,
 }: {
   copy: Copy;
-  sessions: any[];
+  sessions: PersistentSession[];
   sessionsLoaded: boolean;
   sessionsError: string;
   sessionCloseError: string;
@@ -57,7 +58,7 @@ export function ActiveSessionsPanel({
               </tr>
             </thead>
             <tbody>
-              {sessions.map((sn: any) => {
+              {sessions.map((sn) => {
                 const sid = String(sn?.session_id ?? '');
                 const worktree = sn?.isolation === 'git-worktree';
                 const stLabel = copy.sessionStatus[String(sn?.status ?? '')] ?? String(sn?.status ?? '?');

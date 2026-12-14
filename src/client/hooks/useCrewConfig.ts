@@ -4,6 +4,7 @@
 
 import { useCallback, useRef, useState } from 'react';
 import type { Copy } from '../copy';
+import type { ClientPostFn, CrewConfig } from '../types';
 
 export const TIMEOUT_MIN = 60;
 export const TIMEOUT_MAX = 7200;
@@ -16,12 +17,12 @@ export const HUB_BOOT_MAX = 120;
 
 export interface UseCrewConfigArgs {
   copy: Copy;
-  post: (path: string, body: any, signal?: AbortSignal) => Promise<any>;
+  post: ClientPostFn;
   setNotice: (msg: string) => void;
 }
 
 export function useCrewConfig({ copy, post, setNotice }: UseCrewConfigArgs) {
-  const [config, setConfig] = useState<any>(null);
+  const [config, setConfig] = useState<CrewConfig | null>(null);
   const [hubUrl, setHubUrl] = useState<string | null>(null);
 
   // Issue #1: every /config write is tracked here as a serialized tail Promise.
@@ -51,13 +52,13 @@ export function useCrewConfig({ copy, post, setNotice }: UseCrewConfigArgs) {
 
   const [hubUrlDraft, setHubUrlDraft] = useState<string | null>(null);
 
-  const applyPatch = useCallback((patch: Record<string, any>) => {
+  const applyPatch = useCallback((patch: Partial<CrewConfig>) => {
     // Chain every write so saves land in the order the user made them (two
     // quick dropdown changes must not race each other either), and expose the
     // chain's tail so the connectivity probe can wait for it.
     const run = configSaveChainRef.current.then(async () => {
-      const r = await post('/config', patch);
-      if (r.ok) {
+      const r = await post<{ ok?: boolean; config?: CrewConfig }>('/config', patch);
+      if (r.ok && r.config) {
         setConfig(r.config);
         setNotice(copy.saved);
         setTimeout(() => setNotice(''), 1500);
@@ -68,14 +69,14 @@ export function useCrewConfig({ copy, post, setNotice }: UseCrewConfigArgs) {
   }, [post, copy, setNotice]);
 
   /** Selects & checkboxes: apply immediately. */
-  const field = useCallback((key: string, value: any) => {
-    setConfig((c: any) => ({ ...c, [key]: value }));
-    void applyPatch({ [key]: value });
+  const field = useCallback(<K extends keyof CrewConfig>(key: K, value: CrewConfig[K]) => {
+    setConfig((c) => (c ? { ...c, [key]: value } : c));
+    void applyPatch({ [key]: value } as Partial<CrewConfig>);
   }, [applyPatch]);
 
   /** Text/number inputs: track locally, apply on blur. */
-  const fieldLocal = useCallback((key: string, value: any) => {
-    setConfig((c: any) => ({ ...c, [key]: value }));
+  const fieldLocal = useCallback(<K extends keyof CrewConfig>(key: K, value: CrewConfig[K]) => {
+    setConfig((c) => (c ? { ...c, [key]: value } : c));
   }, []);
 
   /** Default per-job timeout (seconds, 60..7200). */
@@ -95,7 +96,7 @@ export function useCrewConfig({ copy, post, setNotice }: UseCrewConfigArgs) {
     }
     setTimeoutError('');
     if (n === timeoutSaved) return;
-    setConfig((c: any) => ({ ...c, default_timeout_seconds: n }));
+    setConfig((c) => (c ? { ...c, default_timeout_seconds: n } : c));
     void applyPatch({ default_timeout_seconds: n });
   };
 
@@ -116,14 +117,14 @@ export function useCrewConfig({ copy, post, setNotice }: UseCrewConfigArgs) {
     }
     setIdleMinutesError('');
     if (n === idleMinutesSaved) return;
-    setConfig((c: any) => ({ ...c, persistent_session_idle_timeout_minutes: n }));
+    setConfig((c) => (c ? { ...c, persistent_session_idle_timeout_minutes: n } : c));
     void applyPatch({ persistent_session_idle_timeout_minutes: n });
   };
 
   /** `hub_idle_shutdown_sec` bounds the hub clamps to (0..86400; 0 disables). */
   const hubIdleSaved = (() => {
     const raw = config?.hub_idle_shutdown_sec;
-    if (raw === null || raw === undefined || raw === '') return 300;
+    if (raw === null || raw === undefined || String(raw).trim() === '') return 300;
     const n = Number(raw);
     return Number.isFinite(n) ? n : 300;
   })();
@@ -139,14 +140,14 @@ export function useCrewConfig({ copy, post, setNotice }: UseCrewConfigArgs) {
     }
     setHubIdleError('');
     if (n === hubIdleSaved) return;
-    setConfig((c: any) => ({ ...c, hub_idle_shutdown_sec: n }));
+    setConfig((c) => (c ? { ...c, hub_idle_shutdown_sec: n } : c));
     void applyPatch({ hub_idle_shutdown_sec: n });
   };
 
   /** `hub_boot_timeout_sec` window (the schema's 1..120); refused here when outside it. */
   const hubBootSaved = (() => {
     const raw = config?.hub_boot_timeout_sec;
-    if (raw === null || raw === undefined || raw === '') return 25;
+    if (raw === null || raw === undefined || String(raw).trim() === '') return 25;
     const n = Number(raw);
     return Number.isFinite(n) ? n : 25;
   })();
@@ -162,7 +163,7 @@ export function useCrewConfig({ copy, post, setNotice }: UseCrewConfigArgs) {
     }
     setHubBootError('');
     if (n === hubBootSaved) return;
-    setConfig((c: any) => ({ ...c, hub_boot_timeout_sec: n }));
+    setConfig((c) => (c ? { ...c, hub_boot_timeout_sec: n } : c));
     void applyPatch({ hub_boot_timeout_sec: n });
   };
 
@@ -180,7 +181,7 @@ export function useCrewConfig({ copy, post, setNotice }: UseCrewConfigArgs) {
     }
     setHubProfileError('');
     if (trimmed === hubProfileSaved) return;
-    setConfig((c: any) => ({ ...c, hub_profile: trimmed }));
+    setConfig((c) => (c ? { ...c, hub_profile: trimmed } : c));
     void applyPatch({ hub_profile: trimmed });
   };
 
@@ -191,7 +192,7 @@ export function useCrewConfig({ copy, post, setNotice }: UseCrewConfigArgs) {
     const trimmed = hubUrlDraft.trim();
     setHubUrlDraft(null);
     if (trimmed === hubUrlSaved.trim()) return;
-    setConfig((c: any) => ({ ...c, hub_url: trimmed }));
+    setConfig((c) => (c ? { ...c, hub_url: trimmed } : c));
     void applyPatch({ hub_url: trimmed });
   };
 
