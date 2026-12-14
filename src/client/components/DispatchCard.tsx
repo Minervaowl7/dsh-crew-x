@@ -1,7 +1,8 @@
-import type { MutableRefObject } from 'react';
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { Copy } from '../copy';
 import { TIMEOUT_MAX, TIMEOUT_MIN, type CrewConfigState } from '../hooks/useCrewConfig';
 import { S } from '../styles';
+import type { DefaultEffort, DefaultTier, TierPolicy } from '../types';
 import {
   formatProbeOutcome,
   modelSelectOptions,
@@ -41,7 +42,7 @@ export function DispatchCard({
   providersError: string;
   refreshProviders: () => Promise<void>;
   tierModelInput: { id: number; tier: TierName; value: string } | null;
-  setTierModelInput: (v: any) => void;
+  setTierModelInput: Dispatch<SetStateAction<{ id: number; tier: TierName; value: string } | null>>;
   tierModelEditIdRef: MutableRefObject<number>;
   cancelledEditIdRef: MutableRefObject<number | null>;
   tierProbe: Record<TierName, TierProbeState | null>;
@@ -61,6 +62,7 @@ export function DispatchCard({
     timeoutSaved,
     commitTimeout,
   } = cfg;
+  if (!config) return null;
 
   return (
     <CardBlock
@@ -71,17 +73,17 @@ export function DispatchCard({
           <div style={S.blockGrid}>
             <label style={S.field}>
               <span style={S.fieldLabel}>{copy.tier}</span>
-              <CustomSelect value={config.default_tier} onChange={(v) => field('default_tier', v)}
-                options={[{ value: 'flash' }, { value: 'pro' }]} />
+              <CustomSelect<DefaultTier> value={config.default_tier} onChange={(v) => field('default_tier', v)}
+                options={[{ value: 'flash' }, { value: 'pro' }] as const} />
             </label>
             <label style={S.field}>
               <span style={S.fieldLabel}>{copy.effort}</span>
-              <CustomSelect value={config.default_effort} onChange={(v) => field('default_effort', v)}
-                options={[{ value: 'off' }, { value: 'high' }, { value: 'max' }]} />
+              <CustomSelect<DefaultEffort> value={config.default_effort} onChange={(v) => field('default_effort', v)}
+                options={[{ value: 'off' }, { value: 'high' }, { value: 'max' }] as const} />
             </label>
             <label style={S.field}>
               <span style={S.fieldLabel}>{copy.tierPolicy}</span>
-              <CustomSelect value={config.tier_policy} onChange={(v) => field('tier_policy', v)}
+              <CustomSelect<TierPolicy> value={config.tier_policy} onChange={(v) => field('tier_policy', v)}
                 options={(['auto', 'flash-only', 'pro-only'] as const).map((p) => ({ value: p, label: copy.tierPolicyDesc[p] }))} />
             </label>
             <label style={{ ...S.field, flexDirection: 'row' as const, alignItems: 'center', gap: 6, paddingBottom: 5 }} title={copy.escalateHint}>
@@ -107,7 +109,7 @@ export function DispatchCard({
                 value={timeoutDraft ?? String(timeoutSaved)}
                 onChange={(e) => { setTimeoutDraft(e.target.value); setTimeoutError(''); }}
                 onBlur={commitTimeout}
-                onKeyDown={(e: any) => {
+                onKeyDown={(e) => {
                   if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
                   if (e.key === 'Escape') { e.preventDefault(); setTimeoutDraft(null); setTimeoutError(''); }
                 }}
@@ -171,9 +173,9 @@ export function DispatchCard({
                               style={{ ...S.input, width: '100%', boxSizing: 'border-box' as const, ...S.mono }}
                               value={tierModelInput.value}
                               placeholder={copy.customModelPlaceholder}
-                              onChange={(e) => setTierModelInput((cur: any) => (cur && cur.id === tierModelInput.id ? { ...cur, value: e.target.value } : cur))}
+                              onChange={(e) => setTierModelInput((cur) => (cur && cur.id === tierModelInput.id ? { ...cur, value: e.target.value } : cur))}
                               onBlur={() => commitTierCustomModel(tierModelInput.id)}
-                              onKeyDown={(e: any) => {
+                              onKeyDown={(e) => {
                                 if (e.key === 'Enter') { e.preventDefault(); commitTierCustomModel(tierModelInput.id); }
                                 if (e.key === 'Escape') { e.preventDefault(); cancelTierCustomModel(tierModelInput.id); }
                               }}

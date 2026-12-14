@@ -4,17 +4,39 @@
 // function of the job snapshot, so it is side-effect free and unit-testable
 // (scripts/verify-wpc10-client.mjs).
 
+import type { JobRecord, OriginHop, WorkspaceLockHolder } from './types';
+
 export const ORPHAN_MISSES = 2;         // consecutive OK snapshots without the job -> orphaned
 export const GHOST_CAP = 40;            // keep at most this many orphaned records
 export const SHARD_STALE_HINT_MIN = 5;  // minutes: surface the stale hint in the tooltip
 export const SHARD_STALE_WARN_MIN = 10; // minutes: amber dot instead of blue while still running
 export const STALL_SECONDS = 120;       // display-only mirror of STALL_SECONDS in cli-workers.mjs
 
-export interface GhostEntry { job: any; lastSeenAt: number; misses: number; }
+export interface GhostEntry { job: JobRecord; lastSeenAt: number; misses: number; }
+
+export interface StatusInfoCopy {
+  statusOrphaned: string;
+  orphanWriterGone: (origin: string) => string;
+  orphanVanished: (ago: string) => string;
+  statusStalled: string;
+  stalledTip: (last: string) => string;
+  statusRunning: string;
+  shardStale: (min: number) => string;
+  statusTitle: (s: string) => string;
+  statusDone: string;
+  statusNeedsInput: string;
+  statusCancelled: string;
+  statusFailed: string;
+}
+
+export interface LockBadgeCopy {
+  lockBadgeTip?: (h: WorkspaceLockHolder) => string;
+}
 
 /** "3m4s ago"-style readable age for a timestamp (ISO string or epoch ms). */
-export function timeAgo(ts: any): string {
-  if (ts === undefined || ts === null || ts === '') return '';
+export function timeAgo(ts: unknown): string {
+  if (typeof ts !== 'string' && typeof ts !== 'number' && !(ts instanceof Date)) return '';
+  if (ts === '') return '';
   const at = +new Date(ts);
   // An unparseable timestamp must render as "missing", never as "NaNhNaNm":
   // a malformed last_active_iso from the hub would otherwise print garbage.
@@ -26,22 +48,22 @@ export function timeAgo(ts: any): string {
 }
 
 /** Ellipsize a path by trimming the HEAD: the tail (repo name) is the part that matters. */
-export function shortPath(p: any): string {
+export function shortPath(p: unknown): string {
   const s = String(p ?? '');
   if (s.length <= 34) return s;
   return '…' + s.slice(-33);
 }
 
 /** Multi-line rendering of an origin chain for tooltips (mirrors origin-guard formatChain). */
-export function chainText(chain: any): string {
+export function chainText(chain: unknown): string {
   if (!Array.isArray(chain)) return '';
   return chain
-    .map((h: any, i: number) => `  ${i + 1}. ${h?.source ?? '?'} → ${h?.backend ?? '?'} @ ${h?.cwd ?? '?'}`)
+    .map((h: OriginHop | null | undefined, i: number) => `  ${i + 1}. ${h?.source ?? '?'} → ${h?.backend ?? '?'} @ ${h?.cwd ?? '?'}`)
     .join('\n');
 }
 
 /** Ordering rank: running → orphaned → everything else (finished). */
-function rankOf(j: any): number {
+function rankOf(j: JobRecord | null | undefined): number {
   return j?.status === 'running' || j?.status === 'needs_input' ? 0 : j?.status === 'orphaned' ? 1 : 2;
 }
 
@@ -53,7 +75,7 @@ function rankOf(j: any): number {
  * a hub restart killed a running job and erased every trace of it).
  * A non-OK fetch must never reach this function.
  */
-export function reconcileGhosts(live: any[], ghosts: Record<string, GhostEntry>, now: number): Record<string, GhostEntry> {
+export function reconcileGhosts(live: JobRecord[], ghosts: Record<string, GhostEntry>, now: number): Record<string, GhostEntry> {
   const next: Record<string, GhostEntry> = {};
   const terminal = new Set<string>();
   for (const j of live ?? []) {
@@ -90,8 +112,8 @@ export function reconcileGhosts(live: any[], ghosts: Record<string, GhostEntry>,
  * re-labeled as orphaned — sorted running-first (running → orphaned →
  * finished, newest startedAt first within each group).
  */
-export function displayJobs(live: any[], ghosts: Record<string, GhostEntry>): any[] {
-  const rows: any[] = [...(live ?? [])];
+export function displayJobs(live: JobRecord[], ghosts: Record<string, GhostEntry>): JobRecord[] {
+  const rows: JobRecord[] = [...(live ?? [])];
   const seen = new Set(rows.map((j) => j?.id));
   for (const [id, g] of Object.entries(ghosts ?? {})) {
     if (seen.has(id) || !g?.job) continue;
@@ -117,8 +139,8 @@ export function displayJobs(live: any[], ghosts: Record<string, GhostEntry>): an
  * (unreachable from the hub routes), but a running job occupying a cwd is
  * exactly what the lock refuses a second dispatch for.
  */
-export function heldWorkspaces(rows: any[]): Array<{ cwd: string; jobs: any[] }> {
-  const byCwd = new Map<string, any[]>();
+export function heldWorkspaces(rows: JobRecord[]): Array<{ cwd: string; jobs: JobRecord[] }> {
+  const byCwd = new Map<string, JobRecord[]>();
   for (const j of rows ?? []) {
     if (j?.status !== 'running' || !j.cwd) continue;
     const list = byCwd.get(j.cwd) ?? [];
@@ -134,7 +156,7 @@ export function heldWorkspaces(rows: any[]): Array<{ cwd: string; jobs: any[] }>
 }
 
 /** Dot color + label + tooltip for a job's status cell. */
-export function statusInfoOf(job: any, copy: any): { color: string; label: string; title: string } {
+export function statusInfoOf(job: JobRecord, copy: StatusInfoCopy): { color: string; label: string; title: string } {
   const st = job?.status;
   if (st === 'orphaned') {
     if (job.orphan?.kind === 'writer-gone') {
@@ -209,7 +231,7 @@ export function basenameOf(cwd: string | null | undefined): string {
  * `home` is optional — browsers cannot read $HOME, so the panel calls this
  * without it and gets the middle-ellipsis behavior alone.
  */
-export function abbrevPath(p: any, home?: string | null): string {
+export function abbrevPath(p: unknown, home?: string | null): string {
   let s = String(p ?? '');
   if (home) {
     let hRaw = String(home);
@@ -236,9 +258,9 @@ export function abbrevPath(p: any, home?: string | null): string {
  * newest startedAt first) — the finished ones feed the "已结束 (n)" fold.
  * Non-job feed entries (kind: "cwd-lock" status rows) are skipped.
  */
-export function groupJobs(rows: any[]): Array<{ cwd: string | null; jobs: any[] }> {
-  const byCwd = new Map<string, any[]>();
-  const none: any[] = [];
+export function groupJobs(rows: JobRecord[]): Array<{ cwd: string | null; jobs: JobRecord[] }> {
+  const byCwd = new Map<string, JobRecord[]>();
+  const none: JobRecord[] = [];
   for (const j of rows ?? []) {
     if (!j || j.kind === 'cwd-lock') continue;
     const cwd = j.cwd ? String(j.cwd) : null;
@@ -246,12 +268,12 @@ export function groupJobs(rows: any[]): Array<{ cwd: string | null; jobs: any[] 
     if (cwd !== null) byCwd.set(cwd, list);
     list.push(j);
   }
-  const sortJobs = (jobs: any[]) => jobs.sort((a, b) => {
+  const sortJobs = (jobs: JobRecord[]) => jobs.sort((a, b) => {
     const d = rankOf(a) - rankOf(b);
     if (d !== 0) return d;
     return +new Date(b.startedAt ?? 0) - +new Date(a.startedAt ?? 0);
   });
-  const groups = [...byCwd.entries()]
+  const groups: Array<{ cwd: string | null; jobs: JobRecord[] }> = [...byCwd.entries()]
     .map(([cwd, jobs]) => ({ cwd, jobs: sortJobs(jobs) }))
     .sort((a, b) => a.cwd.localeCompare(b.cwd));
   if (none.length > 0) groups.push({ cwd: null, jobs: sortJobs(none) });
@@ -259,7 +281,7 @@ export function groupJobs(rows: any[]): Array<{ cwd: string | null; jobs: any[] 
 }
 
 /** Settled rows (done / failed / cancelled / …) in a group — the per-group "已结束 (n)" fold. */
-export function finishedCountOf(jobs: any[]): number {
+export function finishedCountOf(jobs: JobRecord[]): number {
   return (jobs ?? []).filter((j) => j && rankOf(j) === 2).length;
 }
 
@@ -272,8 +294,8 @@ export function finishedCountOf(jobs: any[]): number {
  * lock refuses a second dispatch for (the same view the deleted
  * held-workspaces card used).
  */
-export function workspaceLocks(rows: any[]): Array<{ cwd: string; holder: any }> {
-  const locks: Array<{ cwd: string; holder: any }> = [];
+export function workspaceLocks(rows: JobRecord[]): Array<{ cwd: string; holder: WorkspaceLockHolder }> {
+  const locks: Array<{ cwd: string; holder: WorkspaceLockHolder }> = [];
   const seen = new Set<string>();
   for (const j of rows ?? []) {
     if (!j || !j.cwd) continue;
@@ -299,9 +321,12 @@ export function workspaceLocks(rows: any[]): Array<{ cwd: string; holder: any }>
 }
 
 /** "7m42s"-style running age since startedAt (epoch ms or ISO), computed against `now`. */
-export function lockAge(startedAt: any, now?: number): string {
-  if (startedAt === undefined || startedAt === null || startedAt === '') return '';
-  const s = Math.max(0, Math.round(((now ?? Date.now()) - +new Date(startedAt)) / 1000));
+export function lockAge(startedAt: unknown, now?: number): string {
+  if (typeof startedAt !== 'string' && typeof startedAt !== 'number' && !(startedAt instanceof Date)) return '';
+  if (startedAt === '') return '';
+  const at = +new Date(startedAt);
+  if (!Number.isFinite(at)) return '';
+  const s = Math.max(0, Math.round(((now ?? Date.now()) - at) / 1000));
   return s >= 60 ? `${Math.floor(s / 60)}m${s % 60}s` : `${s}s`;
 }
 
@@ -312,9 +337,9 @@ export function lockAge(startedAt: any, now?: number): string {
  * holder's startedAt, so it ticks on every panel refresh.
  */
 export function lockBadgeOf(
-  locks: Array<{ cwd: string; holder: any }>,
+  locks: Array<{ cwd: string; holder: WorkspaceLockHolder }>,
   cwd: string | null,
-  copy: any,
+  copy: LockBadgeCopy | null | undefined,
   now?: number,
 ): { text: string; title: string } | null {
   if (cwd === null) return null;
@@ -337,13 +362,13 @@ export const PROC_PROBE_INTERVAL_MS = 10_000;
  * invalid. pid must be a positive integer; a present pgid must be one too.
  * Hub jobs never carry a pid, so their tombstones derive nothing here.
  */
-export function ghostPidOf(job: any): { pid: number; pgid: number | null } | null {
+export function ghostPidOf(job: JobRecord | null | undefined): { pid: number; pgid: number | null } | null {
   if (!job || typeof job !== 'object') return null;
   const pid = job.pid;
-  if (!Number.isInteger(pid) || pid <= 0) return null;
+  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return null;
   const pgid = job.pgid;
   if (pgid === undefined || pgid === null) return { pid, pgid: null };
-  if (!Number.isInteger(pgid) || pgid <= 0) return null;
+  if (typeof pgid !== 'number' || !Number.isInteger(pgid) || pgid <= 0) return null;
   return { pid, pgid };
 }
 
@@ -356,7 +381,7 @@ export function ghostPidOf(job: any): { pid: number; pgid: number | null } | nul
  * process, and a dead process never gets a kill button.
  */
 export function procBadgeOf(
-  job: any,
+  job: JobRecord | null | undefined,
   probe: { alive: boolean | null } | null | undefined,
 ): { pid: number; pgid: number | null } | null {
   if (!job || job.status !== 'orphaned') return null;
@@ -407,7 +432,7 @@ const SESSION_SHORT_LEN = 8;
  * string, and an empty input is just ''. Callers must keep the FULL id in a
  * tooltip/title: this value is for display only and is not an address.
  */
-export function shortSessionId(id: any): string {
+export function shortSessionId(id: unknown): string {
   const raw = id === null || id === undefined ? '' : String(id);
   if (raw === '') return '';
   const body = raw.startsWith(SESSION_ID_PREFIX) ? raw.slice(SESSION_ID_PREFIX.length) : raw;
@@ -422,7 +447,7 @@ export function shortSessionId(id: any): string {
  * `turnIndex` is tested with `!= null`, never for truthiness — turn 0 is a
  * legitimate value in the persisted record even though turns start at 1.
  */
-export function sessionTagOf(job: any): string {
+export function sessionTagOf(job: JobRecord | null | undefined): string {
   if (!job || job.persistent !== true) return '';
   const turn = job.turnIndex;
   if (turn === null || turn === undefined) return '';
@@ -443,13 +468,14 @@ export function sessionTagOf(job: any): string {
  *     reported as done.
  * Only `ok` truthy AND `closed` not literally false counts as closed.
  */
-export function closeOutcomeOf(body: any, fallback: string): { closed: boolean; error: string } {
+export function closeOutcomeOf(body: unknown, fallback: string): { closed: boolean; error: string } {
   if (!body || typeof body !== 'object') return { closed: false, error: fallback };
-  if (body.closed === false) {
-    return { closed: false, error: String(body.error ?? 'closed: false') };
+  const b = body as { ok?: unknown; closed?: unknown; error?: unknown };
+  if (b.closed === false) {
+    return { closed: false, error: String(b.error ?? 'closed: false') };
   }
-  if (body.ok === false) return { closed: false, error: String(body.error ?? fallback) };
-  if (body.ok !== true) return { closed: false, error: fallback };
+  if (b.ok === false) return { closed: false, error: String(b.error ?? fallback) };
+  if (b.ok !== true) return { closed: false, error: fallback };
   return { closed: true, error: '' };
 }
 
@@ -460,7 +486,7 @@ export interface SessionJobGroup {
   /** Compact display id (shortSessionId) for the block header. */
   short: string;
   /** This session's turns, lowest turn index first (input order as the tiebreak). */
-  turns: any[];
+  turns: JobRecord[];
   /** Highest numeric turn index seen in the block, or null when none carried one. */
   lastTurnIndex: number | null;
   /** True when any turn of the block is still running / waiting for input. */
@@ -473,7 +499,7 @@ export interface SessionJobGroup {
  * it (they are not emitted again).
  */
 export type SessionGroupedEntry =
-  | { kind: 'loose'; job: any }
+  | { kind: 'loose'; job: JobRecord }
   | { kind: 'session'; session: SessionJobGroup };
 
 /**
@@ -486,7 +512,7 @@ export type SessionGroupedEntry =
  * Returned shape (deterministic, no timestamps of its own):
  *   {
  *     sessions: SessionJobGroup[],            // first-appearance order
- *     loose:    any[],                        // one-shot rows + persistent rows
+ *     loose:    JobRecord[],                  // one-shot rows + persistent rows
  *                                             //   without a sessionId, input order
  *     order:    SessionGroupedEntry[],        // one pass over `jobs`: every
  *                                             //   loose row in place, and each
@@ -502,14 +528,14 @@ export type SessionGroupedEntry =
  * Non-job feed entries (kind: "cwd-lock" status rows) are skipped, exactly as
  * groupJobs skips them.
  */
-export function groupJobsBySession(jobs: any[]): {
+export function groupJobsBySession(jobs: JobRecord[]): {
   sessions: SessionJobGroup[];
-  loose: any[];
+  loose: JobRecord[];
   order: SessionGroupedEntry[];
 } {
-  const bySession = new Map<string, any[]>();
-  const loose: any[] = [];
-  const anchor: Array<{ sessionId: string } | { job: any }> = [];
+  const bySession = new Map<string, JobRecord[]>();
+  const loose: JobRecord[] = [];
+  const anchor: Array<{ sessionId: string } | { job: JobRecord }> = [];
   const seenAnchor = new Set<string>();
   for (const j of jobs ?? []) {
     if (!j || j.kind === 'cwd-lock') continue;
@@ -522,7 +548,7 @@ export function groupJobsBySession(jobs: any[]): {
     bySession.set(sid, list);
     if (!seenAnchor.has(sid)) { seenAnchor.add(sid); anchor.push({ sessionId: sid }); }
   }
-  const turnOf = (j: any): number | null => (typeof j?.turnIndex === 'number' && Number.isFinite(j.turnIndex) ? j.turnIndex : null);
+  const turnOf = (j: JobRecord | null | undefined): number | null => (typeof j?.turnIndex === 'number' && Number.isFinite(j.turnIndex) ? j.turnIndex : null);
   const sessions: SessionJobGroup[] = [];
   const byId = new Map<string, SessionJobGroup>();
   const order: SessionGroupedEntry[] = [];

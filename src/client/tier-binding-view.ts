@@ -2,7 +2,23 @@
 // in the DSH Crew settings panel. No React or window globals so unit tests
 // can bundle and exercise every edge case directly.
 
+import type { CrewConfig } from './types';
+
 export type TierName = 'flash' | 'pro';
+
+export type TierConfigLike = Partial<Pick<CrewConfig, 'flash_provider' | 'flash_model' | 'pro_provider' | 'pro_model'>>;
+
+export interface TierBindingCopy {
+  tierProviderDefault: string;
+  tierModelDefault: (id: string) => string;
+  providerUnknown: string;
+  providerUnsupported: string;
+  probeVerified: string;
+  probeNoToolCall: string;
+  probeTimeout: string;
+  probeRouteError: string;
+  probeFailed: (msg: string) => string;
+}
 
 export interface ModelEntry {
   id: string;
@@ -45,7 +61,7 @@ function clean(value: unknown): string {
 
 export function resolveEffectiveBinding(
   tier: TierName,
-  config: any = {},
+  config: TierConfigLike = {},
 ): { provider: string; model: string; custom: boolean } {
   const fallback = DEFAULT_TIER_BINDING[tier];
   const rawProvider = clean(config?.[`${tier}_provider`]);
@@ -62,7 +78,7 @@ export function resolveEffectiveBinding(
 export function providerSelectOptions(
   catalog: ProviderCatalogEntry[] | null | undefined,
   currentProvider: string | undefined,
-  copy: any,
+  copy: TierBindingCopy,
 ): Array<{ value: string; label: string }> {
   const options: Array<{ value: string; label: string }> = [
     { value: '', label: copy.tierProviderDefault },
@@ -96,8 +112,8 @@ export function providerSelectOptions(
 export function modelSelectOptions(
   tier: TierName,
   catalog: ProviderCatalogEntry[] | null | undefined,
-  config: any = {},
-  copy: any,
+  config: TierConfigLike = {},
+  copy: TierBindingCopy,
 ): Array<{ value: string; label: string }> {
   const fallback = DEFAULT_TIER_BINDING[tier];
   const rawProvider = clean(config?.[`${tier}_provider`]);
@@ -136,8 +152,8 @@ export function patchForProviderChange(
   tier: TierName,
   nextProvider: string,
   catalog: ProviderCatalogEntry[] | null | undefined,
-  config: any = {},
-): Record<string, string> {
+  config: TierConfigLike = {},
+): Partial<CrewConfig> {
   const provider = clean(nextProvider);
   if (provider === '') {
     return { [`${tier}_provider`]: '', [`${tier}_model`]: '' };
@@ -165,13 +181,13 @@ export function patchForProviderChange(
   };
 }
 
-export function patchForModelChange(tier: TierName, nextModel: string): Record<string, string> {
+export function patchForModelChange(tier: TierName, nextModel: string): Partial<CrewConfig> {
   return { [`${tier}_model`]: clean(nextModel) };
 }
 
 export function formatProbeOutcome(
   state: TierProbeState | null | undefined,
-  copy: any,
+  copy: TierBindingCopy,
 ): { color: string; icon: string; text: string } | null {
   if (!state || state.busy) return null;
   if (state.error) {

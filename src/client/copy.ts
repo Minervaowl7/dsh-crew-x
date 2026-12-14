@@ -1,5 +1,7 @@
 // Localized copy tables and static UI constants for the DSH Crew X client panel.
 
+import type { WorkspaceLockHolder } from './types';
+
 export const VISION_MODELS: Record<string, string[]> = {
   'claude-code': ['haiku', 'sonnet', 'opus'],
   codex: ['default', 'gpt-5.4-mini', 'gpt-5.6'],
@@ -45,7 +47,7 @@ export const COPY = {
     badJson: (path: string, body: string) => `${path} → 非 JSON 响应: ${body}`,
     refreshModels: '重新从 CLI 获取模型列表',
     presetDefault: (id?: string) => `default · 跟随 DSH${id ? ` (${id})` : ''}`,
-    progressTip: (t: string, turn: number, step: number, calls: number | string) => `耗时 ${t} · 第${turn}轮第${step}步 · ${calls} 次工具调用`,
+    progressTip: (t: string, turn: number | string | undefined, step: number | string | undefined, calls: number | string) => `耗时 ${t} · 第${turn}轮第${step}步 · ${calls} 次工具调用`,
     confirmDeleteProvider: (n: string) => `删除自定义 provider「${n}」？`,
     needName: '⚠ 名称必填', needCmd: '⚠ 视觉/生图命令至少填一条',
     needBaseUrl: '⚠ Base URL 必填', needModels: '⚠ 模型列表至少填一个',
@@ -98,7 +100,7 @@ export const COPY = {
     procKillTip: (pid: number) => `杀死 pid ${pid}：先读取命令行校验确为 dsh-crew-x 工作进程（DSH 运行时 / agy / grok），再 SIGTERM，约 3 秒后仍存活则 SIGKILL`,
     finishedJobs: '已结束',
     noCwdGroup: '（未指定工作区）',
-    lockBadgeTip: (h: any) => `「${h?.cwd ?? '此工作区'}」正被运行中任务持锁（job ${h?.jobId} · backend ${h?.backend} · 开始于 ${h?.startedAt}）：对该 cwd 的再次派发会被拒绝，除非传 allow_concurrent_cwd: true。`,
+    lockBadgeTip: (h: WorkspaceLockHolder | undefined) => `「${h?.cwd ?? '此工作区'}」正被运行中任务持锁（job ${h?.jobId} · backend ${h?.backend} · 开始于 ${h?.startedAt}）：对该 cwd 的再次派发会被拒绝，除非传 allow_concurrent_cwd: true。`,
     shardStale: (min: number) => `状态源已 ${min} 分钟没有写入（任务可能已无输出地卡住，或所属进程已死但状态源尚未清理）`,
     stalledTip: (last: string) => last ? `超过 120 秒无输出（上次输出 ${last} 前），进程仍存活；长时间工具调用可能误报` : '超过 120 秒无输出，进程仍存活；长时间工具调用可能误报',
     col: { id: '任务', source: '来源', tier: '档位', status: '状态', progress: '进度', tokens: 'tokens ⇅', task: '内容' },
@@ -164,7 +166,7 @@ export const COPY = {
     sessionCloseDone: (id: string) => `已关闭持久会话 ${id}`,
     sessionCloseFailed: (msg: string) => `关闭失败：${msg}`,
     sessionCloseErrorDismiss: '知道了',
-    sessionTagTip: (id: string, turn: any) => `持久会话 ${id} 的第 ${turn} 轮`,
+    sessionTagTip: (id: string, turn: number | string | null | undefined) => `持久会话 ${id} 的第 ${turn} 轮`,
     sessionGroupTurns: (n: number) => `${n} 轮`,
     // Merged Execution & Hub Routing card (v0.4.0+ P1.2b)
     cardRuntimeHub: { t: '执行模式与 Hub 路由', d: '选择 worker 会话在本实例（Hub）还是独立进程（standalone）运行，以及派发如何定位或按需冷启托管无头 Web Hub；Claude Code / Codex / Antigravity / Grok 共用同一套路由规则。' },
@@ -228,7 +230,7 @@ export const COPY = {
     badJson: (path: string, body: string) => `${path} → non-JSON response: ${body}`,
     refreshModels: 'Re-fetch the model list from the CLI',
     presetDefault: (id?: string) => `default · follow DSH${id ? ` (${id})` : ''}`,
-    progressTip: (t: string, turn: number, step: number, calls: number | string) => `${t} elapsed · turn ${turn}, step ${step} · ${calls} tool calls`,
+    progressTip: (t: string, turn: number | string | undefined, step: number | string | undefined, calls: number | string) => `${t} elapsed · turn ${turn}, step ${step} · ${calls} tool calls`,
     confirmDeleteProvider: (n: string) => `Delete custom provider "${n}"?`,
     needName: '⚠ Name is required', needCmd: '⚠ Fill in at least one command',
     needBaseUrl: '⚠ Base URL is required', needModels: '⚠ Add at least one model',
@@ -281,7 +283,7 @@ export const COPY = {
     procKillTip: (pid: number) => `Kill pid ${pid}: the command line is read and verified first (DSH runtime / agy / grok), then SIGTERM, and SIGKILL if it survives ~3s`,
     finishedJobs: 'Finished',
     noCwdGroup: '(no workspace)',
-    lockBadgeTip: (h: any) => `"${h?.cwd ?? 'this workspace'}" is held by a running job (job ${h?.jobId} · backend ${h?.backend} · started ${h?.startedAt}): a second dispatch to this cwd is refused unless allow_concurrent_cwd: true is passed.`,
+    lockBadgeTip: (h: WorkspaceLockHolder | undefined) => `"${h?.cwd ?? 'this workspace'}" is held by a running job (job ${h?.jobId} · backend ${h?.backend} · started ${h?.startedAt}): a second dispatch to this cwd is refused unless allow_concurrent_cwd: true is passed.`,
     shardStale: (min: number) => `status feed has not been written for ${min} min (job may be stuck with no output, or its process died but the feed was not cleaned up yet)`,
     stalledTip: (last: string) => last ? `No output for 120s (last output ${last} ago); the process is still alive — long tool runs can false-positive` : 'No output for 120s; the process is still alive — long tool runs can false-positive',
     col: { id: 'job', source: 'source', tier: 'tier', status: 'status', progress: 'progress', tokens: 'tokens ⇅', task: 'task' },
@@ -347,7 +349,7 @@ export const COPY = {
     sessionCloseDone: (id: string) => `Closed persistent session ${id}`,
     sessionCloseFailed: (msg: string) => `Close failed: ${msg}`,
     sessionCloseErrorDismiss: 'Dismiss',
-    sessionTagTip: (id: string, turn: any) => `Turn ${turn} of persistent session ${id}`,
+    sessionTagTip: (id: string, turn: number | string | null | undefined) => `Turn ${turn} of persistent session ${id}`,
     sessionGroupTurns: (n: number) => `${n} turn${n === 1 ? '' : 's'}`,
     // Merged Execution & Hub Routing card (v0.4.0+ P1.2b)
     cardRuntimeHub: { t: 'Execution & Hub Routing', d: 'Choose whether worker sessions run inside a DSH Hub or as standalone child processes, and how dispatches locate a Hub or cold-start a managed headless Web Hub. Shared across Claude Code, Codex, Antigravity, and Grok.' },

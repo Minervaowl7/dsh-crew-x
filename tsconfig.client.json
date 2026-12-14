@@ -7,11 +7,11 @@
     "rootDir": "src",
     "outDir": ".client-build",
     "sourceMap": false,
-    "strict": false,
+    "strict": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
     "types": ["react"]
   },
-  "include": ["src/client/**/*.tsx", "src/client/**/*.ts"],
+  "include": ["src/client/**/*.tsx", "src/client/**/*.ts", "src/client/**/*.d.ts"],
   "exclude": ["lib", ".client-build", "node_modules"]
 }

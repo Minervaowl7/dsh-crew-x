@@ -1,6 +1,8 @@
 // Pure view helpers for Antigravity tiered MCP permission allowlisting and
 // Desktop App UI rule text generation in the DSH Crew settings panel.
 
+import type { AgyStatus } from './types';
+
 export const AGY_SAFE_PERMISSION_RULES = [
   'mcp(dsh-crew/dsh_worker_status)',
   'mcp(dsh-crew/dsh_worker_result)',
@@ -39,7 +41,7 @@ export function agyDesktopPermissionsText(allowSafe: boolean, allowDispatch: boo
   return agyPermissionRulesFor(allowSafe, allowDispatch).join('\n');
 }
 
-export function agyInitialPermissionSelection(agyStatus: any): { allowSafe: boolean; allowDispatch: boolean } {
+export function agyInitialPermissionSelection(agyStatus: AgyStatus | null | undefined): { allowSafe: boolean; allowDispatch: boolean } {
   if (agyStatus?.installed && agyStatus?.permissions) {
     return {
       allowSafe: Boolean(agyStatus.permissions.allowSafe),

@@ -8,6 +8,7 @@ import {
   type CrewConfigState,
 } from '../hooks/useCrewConfig';
 import { DEFAULT_HUB_URL, S } from '../styles';
+import type { ExecutionMode, HubTarget } from '../types';
 import { CustomSelect } from './CustomSelect';
 import { CardBlock } from './SettingsPrimitives';
 
@@ -40,11 +41,6 @@ export function RuntimeHubCard({ copy, cfg }: { copy: Copy; cfg: CrewConfigState
     commitHubUrl,
   } = cfg;
 
-  const isStandalone = config.mode === 'standalone';
-  const hubTarget = config.hub_target ?? 'auto';
-  const hubAutoStart = config.hub_auto_start !== false;
-  const managedBootActive = !isStandalone && hubTarget !== 'desktop' && hubAutoStart;
-
   const normalizedHubUrl = hubUrlSaved.trim().replace(/\/+$/, '');
   const hasCustomHubUrl = normalizedHubUrl !== '' && normalizedHubUrl !== DEFAULT_HUB_URL;
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(() => hasCustomHubUrl);
@@ -55,6 +51,13 @@ export function RuntimeHubCard({ copy, cfg }: { copy: Copy; cfg: CrewConfigState
     if (hasCustomHubUrl) setAdvancedOpen(true);
   }, [hasCustomHubUrl]);
 
+  if (!config) return null;
+
+  const isStandalone = config.mode === 'standalone';
+  const hubTarget: HubTarget = config.hub_target ?? 'auto';
+  const hubAutoStart = config.hub_auto_start !== false;
+  const managedBootActive = !isStandalone && hubTarget !== 'desktop' && hubAutoStart;
+
   return (
     <CardBlock
       text={copy.cardRuntimeHub}
@@ -64,7 +67,7 @@ export function RuntimeHubCard({ copy, cfg }: { copy: Copy; cfg: CrewConfigState
           <div style={S.blockGrid}>
             <label style={S.field}>
               <span style={S.fieldLabel}>{copy.mode}</span>
-              <CustomSelect
+              <CustomSelect<ExecutionMode>
                 value={config.mode}
                 onChange={(v) => field('mode', v)}
                 options={(['auto', 'hub', 'standalone'] as const).map((m) => ({ value: m, label: copy.modeDesc[m] }))}
@@ -73,7 +76,7 @@ export function RuntimeHubCard({ copy, cfg }: { copy: Copy; cfg: CrewConfigState
             {!isStandalone && (
               <label style={S.field} title={copy.hubTargetHint}>
                 <span style={S.fieldLabel}>{copy.hubTarget}</span>
-                <CustomSelect
+                <CustomSelect<HubTarget>
                   value={hubTarget}
                   onChange={(v) => field('hub_target', v)}
                   options={(['auto', 'desktop', 'web'] as const).map((t) => ({ value: t, label: copy.hubTargetDesc[t] }))}
@@ -120,7 +123,7 @@ export function RuntimeHubCard({ copy, cfg }: { copy: Copy; cfg: CrewConfigState
                         value={hubIdleDraft ?? String(hubIdleSaved)}
                         onChange={(e) => { setHubIdleDraft(e.target.value); setHubIdleError(''); }}
                         onBlur={commitHubIdle}
-                        onKeyDown={(e: any) => {
+                        onKeyDown={(e) => {
                           if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
                           if (e.key === 'Escape') { e.preventDefault(); setHubIdleDraft(null); setHubIdleError(''); }
                         }}
@@ -140,7 +143,7 @@ export function RuntimeHubCard({ copy, cfg }: { copy: Copy; cfg: CrewConfigState
                         value={hubBootDraft ?? String(hubBootSaved)}
                         onChange={(e) => { setHubBootDraft(e.target.value); setHubBootError(''); }}
                         onBlur={commitHubBoot}
-                        onKeyDown={(e: any) => {
+                        onKeyDown={(e) => {
                           if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
                           if (e.key === 'Escape') { e.preventDefault(); setHubBootDraft(null); setHubBootError(''); }
                         }}
@@ -158,7 +161,7 @@ export function RuntimeHubCard({ copy, cfg }: { copy: Copy; cfg: CrewConfigState
                       placeholder="web"
                       onChange={(e) => { setHubProfileDraft(e.target.value); setHubProfileError(''); }}
                       onBlur={commitHubProfile}
-                      onKeyDown={(e: any) => {
+                      onKeyDown={(e) => {
                         if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
                         if (e.key === 'Escape') { e.preventDefault(); setHubProfileDraft(null); setHubProfileError(''); }
                       }}
@@ -183,7 +186,7 @@ export function RuntimeHubCard({ copy, cfg }: { copy: Copy; cfg: CrewConfigState
                   tabIndex={0}
                   aria-expanded={advancedOpen}
                   onClick={() => setAdvancedOpen((v) => !v)}
-                  onKeyDown={(e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setAdvancedOpen((v) => !v); } }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setAdvancedOpen((v) => !v); } }}
                   style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', userSelect: 'none' as const, fontSize: 12, fontWeight: 500, opacity: 0.85 }}
                 >
                   <span aria-hidden="true" style={{ fontSize: 10.5, width: 12, textAlign: 'center' as const }}>{advancedOpen ? '▾' : '▸'}</span>
@@ -210,7 +213,7 @@ export function RuntimeHubCard({ copy, cfg }: { copy: Copy; cfg: CrewConfigState
                           placeholder={DEFAULT_HUB_URL}
                           onChange={(e) => setHubUrlDraft(e.target.value)}
                           onBlur={commitHubUrl}
-                          onKeyDown={(e: any) => {
+                          onKeyDown={(e) => {
                             if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
                             if (e.key === 'Escape') { e.preventDefault(); setHubUrlDraft(null); }
                           }}

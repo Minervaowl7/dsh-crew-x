@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   AGY_ALL_PERMISSION_RULES,
   AGY_SAFE_PERMISSION_RULES,
@@ -5,6 +6,7 @@ import {
 } from '../agy-permissions-view';
 import type { Copy } from '../copy';
 import { S } from '../styles';
+import type { InstallStatus } from '../types';
 
 export function IntegrationsSection({
   copy,
@@ -19,9 +21,9 @@ export function IntegrationsSection({
   copyAgyRules,
 }: {
   copy: Copy;
-  status: any;
+  status: InstallStatus | null;
   busy: boolean;
-  act: (target: string, confirmName?: string, extraBody?: Record<string, any>) => Promise<void>;
+  act: (target: string, confirmName?: string, extraBody?: Record<string, unknown>) => Promise<void>;
   agyAllowSafe: boolean;
   setAgyAllowSafe: (v: boolean) => void;
   agyAllowDispatch: boolean;
@@ -32,10 +34,10 @@ export function IntegrationsSection({
   const integrationRow = (
     name: string,
     installed: boolean,
-    extra: any,
+    extra: ReactNode,
     installTarget: string,
     uninstallTarget: string,
-    tips: any,
+    tips: { install: string; update: string; restore: string },
   ) => (
     <div style={S.card}>
       <span style={{ fontWeight: 600, fontSize: 13, minWidth: 92 }}>{name}</span>

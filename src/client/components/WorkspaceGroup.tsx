@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Copy } from '../copy';
 import {
   abbrevPath,
@@ -7,6 +8,7 @@ import {
   workspaceKey,
 } from '../jobs-view';
 import { S, useCollapseSection, useWorkspaceCollapse } from '../styles';
+import type { JobRecord, WorkspaceLockHolder } from '../types';
 
 /**
  * Re-order one slice of a workspace group so the turns of a persistent session
@@ -16,7 +18,7 @@ import { S, useCollapseSection, useWorkspaceCollapse } from '../styles';
  * position of its first turn and never re-sorts loose rows, so a board without
  * persistent turns is byte-for-byte the previous rendering.
  */
-function sessionContiguous(list: any[]): any[] {
+function sessionContiguous(list: JobRecord[]): JobRecord[] {
   return groupJobsBySession(list).order.flatMap((e) => (e.kind === 'loose' ? [e.job] : e.session.turns));
 }
 
@@ -34,10 +36,10 @@ function sessionContiguous(list: any[]): any[] {
  * that only refreshes fields cannot remount a block.
  */
 export function WorkspaceGroup({ group, locks, copy, renderRow }: {
-  group: { cwd: string | null; jobs: any[] };
-  locks: Array<{ cwd: string; holder: any }>;
+  group: { cwd: string | null; jobs: JobRecord[] };
+  locks: Array<{ cwd: string; holder: WorkspaceLockHolder }>;
   copy: Copy;
-  renderRow: (job: any) => any;
+  renderRow: (job: JobRecord) => ReactNode;
 }) {
   const wsKey = workspaceKey(group.cwd);
   const [collapsed, toggle] = useWorkspaceCollapse(wsKey);
@@ -47,11 +49,11 @@ export function WorkspaceGroup({ group, locks, copy, renderRow }: {
   const finished = sessionContiguous(group.jobs.filter((j) => j.status !== 'running' && j.status !== 'orphaned' && j.status !== 'needs_input'));
 
   /** Rows for one slice, with a sub-header above each persistent session block. */
-  const renderSlice = (list: any[]) => {
+  const renderSlice = (list: JobRecord[]) => {
     const bySession = groupJobsBySession(list);
     const sessionById = new Map(bySession.sessions.map((s) => [s.sessionId, s]));
     const emitted = new Set<string>();
-    return list.flatMap((job: any) => {
+    return list.flatMap((job) => {
       // Same predicate groupJobsBySession uses, so the sub-header and the block
       // it annotates can never disagree about what counts as a session row.
       const sid = job?.persistent === true && job?.sessionId != null && job?.sessionId !== ''
@@ -87,7 +89,7 @@ export function WorkspaceGroup({ group, locks, copy, renderRow }: {
           aria-expanded={!collapsed}
           title={collapsed ? copy.expand : copy.collapse}
           onClick={toggle}
-          onKeyDown={(e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}
           style={{ ...S.tight, cursor: 'pointer', userSelect: 'none' as const, padding: '7px 10px 7px 0' }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -102,7 +104,7 @@ export function WorkspaceGroup({ group, locks, copy, renderRow }: {
             {badge && (
               <span
                 title={badge.title}
-                onClick={(e: any) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, padding: '1px 8px', borderRadius: 99, border: '1px solid rgba(210,153,34,0.5)', color: '#d29922', whiteSpace: 'nowrap', cursor: 'default' }}
               >
                 {badge.text}
@@ -123,7 +125,7 @@ export function WorkspaceGroup({ group, locks, copy, renderRow }: {
                 aria-expanded={!finishedCollapsed}
                 title={finishedCollapsed ? copy.expand : copy.collapse}
                 onClick={toggleFinished}
-                onKeyDown={(e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFinished(); } }}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFinished(); } }}
                 style={{ ...S.tight, fontSize: 11.5, opacity: 0.75, cursor: 'pointer', padding: '7px 10px 7px 0', userSelect: 'none' as const }}
               >
                 <span aria-hidden="true" style={{ fontSize: 11, width: 12, display: 'inline-block', textAlign: 'center' as const }}>{finishedCollapsed ? '▸' : '▾'}</span>

@@ -2,6 +2,7 @@
 // and small formatting helpers for the DSH Crew X panel.
 
 import { useCallback, useState } from 'react';
+import type { GhostEntry } from './jobs-view';
 
 export const API = '/_dsh/dsh-crew';
 export const DEFAULT_HUB_URL = 'http://127.0.0.1:3080';
@@ -87,16 +88,18 @@ export function useWorkspaceCollapse(wsKey: string): [boolean, () => void] {
 // that died while nobody was looking (the WPC10 incident). Same try/catch
 // degradation as the collapse keys.
 const GHOST_STORE_KEY = 'dsh-crew.jobs.ghosts';
-const ghostSessionMemory: Record<string, any> = {};
-export function readGhosts(): Record<string, any> {
+const ghostSessionMemory: Record<string, GhostEntry> = {};
+export function readGhosts(): Record<string, GhostEntry> {
   try {
     const raw = window.localStorage.getItem(GHOST_STORE_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, GhostEntry>)
+      : {};
   } catch { return ghostSessionMemory; }
 }
-export function writeGhosts(ghosts: Record<string, any>): void {
+export function writeGhosts(ghosts: Record<string, GhostEntry>): void {
   try { window.localStorage.setItem(GHOST_STORE_KEY, JSON.stringify(ghosts)); }
   catch { Object.assign(ghostSessionMemory, ghosts); }
 }
@@ -108,8 +111,10 @@ export function sourceLabel(source?: string): string {
   return source;
 }
 
-export function elapsed(startedAt: string, endedAt?: string | null): string {
-  const s = Math.max(0, Math.round(((endedAt ? +new Date(endedAt) : Date.now()) - +new Date(startedAt)) / 1000));
+export function elapsed(startedAt: string | number | undefined, endedAt?: string | number | null): string {
+  const s = startedAt !== undefined
+    ? Math.max(0, Math.round(((endedAt ? +new Date(endedAt) : Date.now()) - +new Date(startedAt)) / 1000))
+    : 0;
   return s >= 60 ? `${Math.floor(s / 60)}m${s % 60}s` : `${s}s`;
 }
 
