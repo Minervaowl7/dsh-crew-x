@@ -35,6 +35,7 @@ import {
 import {
   errorMessage,
   type CrewConfig,
+  type CustomTierConfig,
   type DshClientContext,
   type InstallStatus,
   type JobRecord,
@@ -96,9 +97,9 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
   const [tierModelInput, setTierModelInput] = useState<{ id: number; tier: TierName; value: string } | null>(null);
   const tierModelEditIdRef = useRef(0);
   const cancelledEditIdRef = useRef<number | null>(null);
-  const [tierProbe, setTierProbe] = useState<Record<TierName, TierProbeState | null>>({ flash: null, pro: null });
-  const tierProbeSeq = useRef<Record<TierName, number>>({ flash: 0, pro: 0 });
-  const tierProbeAbortRef = useRef<Record<TierName, AbortController | null>>({ flash: null, pro: null });
+  const [tierProbe, setTierProbe] = useState<Record<string, TierProbeState>>({});
+  const tierProbeSeq = useRef<Record<string, number>>({});
+  const tierProbeAbortRef = useRef<Record<string, AbortController | null>>({});
 
   const [integrationsCollapsed, toggleIntegrations] = useCollapseSection('integrations');
   const [globalConfigCollapsed, toggleGlobalConfig] = useCollapseSection('global-config');
@@ -337,12 +338,11 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
     providersSeqRef.current += 1;
     providersAbortRef.current?.abort();
     providersAbortRef.current = null;
-    tierProbeSeq.current.flash += 1;
-    tierProbeSeq.current.pro += 1;
-    tierProbeAbortRef.current.flash?.abort();
-    tierProbeAbortRef.current.pro?.abort();
-    tierProbeAbortRef.current.flash = null;
-    tierProbeAbortRef.current.pro = null;
+    for (const key of Object.keys(tierProbeAbortRef.current)) {
+      tierProbeSeq.current[key] = (tierProbeSeq.current[key] ?? 0) + 1;
+      tierProbeAbortRef.current[key]?.abort();
+      tierProbeAbortRef.current[key] = null;
+    }
     if (agyCopyTimerRef.current !== null) clearTimeout(agyCopyTimerRef.current);
   }, []);
 
@@ -396,12 +396,17 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
     } catch (e) { setNotice(errorMessage(e)); } finally { setBusy(false); }
   }, [post, get, copy]);
 
-  const clearTierProbe = (tier: TierName) => {
-    tierProbeSeq.current[tier] += 1;
-    tierProbeAbortRef.current[tier]?.abort();
-    tierProbeAbortRef.current[tier] = null;
-    setTierProbe((prev) => (prev[tier] === null ? prev : { ...prev, [tier]: null }));
-  };
+  const clearTierProbe = useCallback((probeKey: string) => {
+    tierProbeSeq.current[probeKey] = (tierProbeSeq.current[probeKey] ?? 0) + 1;
+    tierProbeAbortRef.current[probeKey]?.abort();
+    delete tierProbeAbortRef.current[probeKey];
+    setTierProbe((prev) => {
+      if (!(probeKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[probeKey];
+      return next;
+    });
+  }, []);
   const cancelTierCustomModel = (id?: number) => {
     const targetId = id ?? tierModelInput?.id ?? null;
     if (targetId !== null) cancelledEditIdRef.current = targetId;
@@ -437,18 +442,17 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
       onTierModelChange(tier, trimmed);
     }
   };
-  const runTierProbe = (tier: TierName) => {
-    if (!config) return;
-    const binding = resolveEffectiveBinding(tier, config);
-    const seq = ++tierProbeSeq.current[tier];
-    tierProbeAbortRef.current[tier]?.abort();
+  const probeBinding = useCallback((probeKey: string, binding: { provider: string; model: string }) => {
+    const seq = (tierProbeSeq.current[probeKey] ?? 0) + 1;
+    tierProbeSeq.current[probeKey] = seq;
+    tierProbeAbortRef.current[probeKey]?.abort();
     const controller = new AbortController();
-    tierProbeAbortRef.current[tier] = controller;
+    tierProbeAbortRef.current[probeKey] = controller;
     setTierProbe((prev) => ({
       ...prev,
-      [tier]: { busy: true, provider: binding.provider, model: binding.model },
+      [probeKey]: { busy: true, provider: binding.provider, model: binding.model },
     }));
-    const superseded = () => tierProbeSeq.current[tier] !== seq;
+    const superseded = () => tierProbeSeq.current[probeKey] !== seq;
 
     void (async () => {
       // Wait for every queued save before probing so /worker-probe checks the
@@ -462,7 +466,7 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
         if (superseded()) return;
         setTierProbe((prev) => ({
           ...prev,
-          [tier]: r.ok && r.result
+          [probeKey]: r.ok && r.result
             ? { busy: false, provider: binding.provider, model: binding.model, result: r.result }
             : { busy: false, provider: binding.provider, model: binding.model, error: String(r.error ?? 'probe failed') },
         }));
@@ -470,7 +474,7 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
         if (superseded()) return;
         setTierProbe((prev) => ({
           ...prev,
-          [tier]: {
+          [probeKey]: {
             busy: false,
             provider: binding.provider,
             model: binding.model,
@@ -479,12 +483,41 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
         }));
       } finally {
         clearTimeout(timeoutId);
-        if (tierProbeAbortRef.current[tier] === controller) {
-          tierProbeAbortRef.current[tier] = null;
+        if (tierProbeAbortRef.current[probeKey] === controller) {
+          tierProbeAbortRef.current[probeKey] = null;
         }
       }
     })();
+  }, [configSaveChainRef, post, copy.probeTimeout]);
+  const runTierProbe = (tier: TierName) => {
+    if (!config) return;
+    probeBinding(tier, resolveEffectiveBinding(tier, config));
   };
+  const runCustomTierProbe = useCallback((rowKey: string, binding: { provider: string; model: string }) => {
+    if (!config) return;
+    probeBinding(rowKey, binding);
+  }, [config, probeBinding]);
+  const saveCustomTiers = useCallback(async (
+    nextCustomTiers: CustomTierConfig[],
+  ): Promise<{ ok: true; config?: CrewConfig } | { ok: false; error: string }> => {
+    let result: { ok: true; config?: CrewConfig } | { ok: false; error: string } = { ok: false, error: 'save failed' };
+    const run = configSaveChainRef.current.then(async () => {
+      const r = await post<{ ok?: boolean; config?: CrewConfig; error?: string }>('/config', { custom_tiers: nextCustomTiers });
+      if (r.ok && r.config) {
+        setConfig(r.config);
+        setNotice(copy.saved);
+        setTimeout(() => setNotice(''), 1500);
+        result = { ok: true, config: r.config };
+      } else {
+        result = { ok: false, error: String(r.error ?? 'save failed') };
+      }
+    }).catch((e) => {
+      result = { ok: false, error: errorMessage(e) };
+    });
+    configSaveChainRef.current = run;
+    await run;
+    return result;
+  }, [configSaveChainRef, post, setConfig, setNotice, copy.saved]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, lineHeight: 1.55 }}>
@@ -531,6 +564,9 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
                 commitTierCustomModel={commitTierCustomModel}
                 cancelTierCustomModel={cancelTierCustomModel}
                 runTierProbe={runTierProbe}
+                saveCustomTiers={saveCustomTiers}
+                runCustomTierProbe={runCustomTierProbe}
+                clearCustomTierProbe={clearTierProbe}
               />
 
               <div style={S.group}>{copy.groupPersistent}</div>

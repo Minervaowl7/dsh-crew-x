@@ -64,12 +64,14 @@ export function ActiveSessionsPanel({
                 const stLabel = copy.sessionStatus[String(sn?.status ?? '')] ?? String(sn?.status ?? '?');
                 const turns = Number(sn?.turns);
                 const lastActive = timeAgo(sn?.last_active_iso);
+                const tierLabel = `${sn?.tier ?? '?'}${sn?.model ? ` / ${sn.model}` : ''}`;
+                const tierTitle = [tierLabel, sn?.provider, sn?.preset].filter(Boolean).join(' · ');
                 return (
                   <tr key={sid || String(sn?.cwd ?? '')}>
                     <td style={{ ...S.tight, ...S.mono }} title={sid}>{shortSessionId(sid)}</td>
                     <td style={{ ...S.tight, ...S.mono }} title={String(sn?.cwd ?? '')}>{abbrevPath(sn?.cwd)}</td>
-                    <td style={{ ...S.tight, ...S.mono }} title={[sn?.provider, sn?.preset].filter(Boolean).join(' · ') || undefined}>
-                      {sn?.tier ?? '?'}{sn?.model ? ` / ${sn.model}` : ''}
+                    <td style={{ ...S.tight, ...S.mono, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tierTitle}>
+                      {tierLabel}
                     </td>
                     <td style={{ ...S.tight, ...S.mono }}>{Number.isFinite(turns) ? copy.sessionTurns(turns) : '-'}</td>
                     <td style={S.tight}>
