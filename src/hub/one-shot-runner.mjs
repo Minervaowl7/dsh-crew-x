@@ -1,0 +1,607 @@
+// One-shot job runner, batch enqueue, and shared dispatch/agent-session
+// helpers for the dsh-crew hub (Hub realm).
+//
+// REALM RULE (absolute): this file is loaded into the profile realm together
+// with ./index.mjs, so it imports NOTHING but Node built-ins and sibling
+// relative modules. Importing @deepseek-ai/* or any npm package here would
+// create duplicate module realms (symbol identity mismatches in the tool
+// runtime). Everything agent-related is either plain data or inlined logic that
+// only touches ctx APIs.
+
+import { randomUUID } from 'node:crypto';
+import { isAbsoluteCwd, canonicalCwd } from '../paths.mjs';
+import { installWorkerQuestionHandoff } from '../worker-question.mjs';
+import {
+  resolveWorkerPermission,
+  resolveEffectivePreset,
+  detectWindowsAclFailure,
+  createTempWorktree,
+} from '../permission-policy.mjs';
+import {
+  formatAllowedBindings,
+  isBindingAllowed,
+  resolveTierBinding,
+  TIERS,
+} from '../tier-binding.mjs';
+import {
+  resolveOnApproval,
+  resolveOptionalCount,
+  resolveStallTimeoutSec,
+  settleJob,
+} from './job-guards.mjs';
+import { HubRequestError } from './persistent-sessions.mjs';
+import { applyJobEvent } from './watchdogs.mjs';
+
+/** True when `value` is a non-blank string; returns trimmed string or `null`. */
+export function nonBlank(value) {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
+/**
+ * Refuse a route this plugin was never configured to use (issue #1).
+ *
+ * The MCP layer checks the same thing, and that is the user-facing gate. This is
+ * the hub-side one: `/jobs`, `/sessions/:id/turns` and `/worker-probe` are
+ * loopback HTTP routes, so anything that can reach the port can name a provider
+ * and model directly. A host DSH instance usually has far more models
+ * configured than this plugin does, and dispatching a worker onto one of them is
+ * a real (billable, permission-relevant) action nobody asked for.
+ *
+ * Matching is on the exact `(provider, model)` PAIR: see isBindingAllowed.
+ * `status: 403 / MODEL_NOT_ALLOWED` is what the routes surface verbatim.
+ */
+export function assertBindingAllowed(binding, cfg) {
+  if (isBindingAllowed(binding, cfg)) return;
+  const allowed = formatAllowedBindings(cfg);
+  throw new HubRequestError(
+    `model route ${JSON.stringify(`${binding?.provider ?? ''}/${binding?.model ?? ''}`)} is not configured in dsh-crew-x `
+    + `(allowed: ${allowed.length > 0 ? allowed.join(', ') : 'none configured'}). `
+    + 'Bind it in the dsh-crew-x settings panel (flash/pro provider + model) before dispatching workers onto it.',
+    { status: 403, code: 'MODEL_NOT_ALLOWED' },
+  );
+}
+
+/**
+ * The caller's `inline_max_chars` policy as stored on the job, or `undefined`.
+ *
+ * Validated rather than coerced: an out-of-contract value (`-2`, a fraction, a
+ * string) must not silently become some other policy. An invalid value is
+ * ignored (the hub simply applies its default) because this arrives alongside a
+ * dispatch that was already accepted — refusing the whole dispatch over an
+ * offload preference would be the wrong trade.
+ */
+export function resolveOffloadInlineMaxChars(camel, snake) {
+  for (const value of [camel, snake]) {
+    if (value === undefined || value === null) continue;
+    if (!Number.isInteger(value) || value < -1) continue;
+    return value;
+  }
+  return undefined;
+}
+
+/** Same contract for the legacy token/char `inline_limit`. */
+export function resolveOffloadInlineLimit(camel, snake) {
+  for (const value of [camel, snake]) {
+    if (value === undefined || value === null) continue;
+    if (!Number.isInteger(value) || value <= 0) continue;
+    return value;
+  }
+  return undefined;
+}
+
+// ---------- reasoning effort: ONE resolver for every entry point ----------
+
+/** The reasoning efforts DSH accepts. Anything else is a request error. */
+const VALID_EFFORTS = new Set(['off', 'high', 'max']);
+
+/** A valid effort string, or `null` when the value names none. */
+function validEffort(value) {
+  const trimmed = typeof value === 'string' ? value.trim() : null;
+  return trimmed !== null && VALID_EFFORTS.has(trimmed) ? trimmed : null;
+}
+
+/**
+ * Resolve the reasoning effort for one dispatch, in ONE place.
+ *
+ * Rules, in order:
+ *   1. An EXPLICIT `specEffort` (present, non-null, non-blank) must be a valid
+ *      effort — an unknown one is a 400 INVALID_EFFORT, never a silent default.
+ *   2. Otherwise the first VALID value wins: `specEffort` -> `fallbackEffort`
+ *      -> `cfg.default_effort` -> 'max'.
+ */
+export function resolveDefaultEffort(specEffort, cfg, fallbackEffort = null) {
+  const explicit = specEffort !== undefined
+    && specEffort !== null
+    && !(typeof specEffort === 'string' && specEffort.trim() === '');
+  if (explicit && validEffort(specEffort) === null) {
+    throw new HubRequestError(`unknown effort ${JSON.stringify(specEffort)}`, { status: 400, code: 'INVALID_EFFORT' });
+  }
+  return validEffort(specEffort) ?? validEffort(fallbackEffort) ?? validEffort(cfg?.default_effort) ?? 'max';
+}
+
+/** Inlined from @deepseek-ai/dsh-agent model-selection.ts (same semantics). */
+export function installModelSelection(agentCtx, selection) {
+  agentCtx.on('system-prompt/assemble', async (_assembly, _cause, next) => {
+    const selected = selection.current;
+    const assembled = await next();
+    selection.assembled = selected;
+    if (selected === undefined) return assembled;
+    return { ...assembled, variables: { ...assembled.variables, provider: selected.provider, model: selected.model } };
+  });
+  agentCtx.on('agent/request', async (_payload, next) => {
+    const resolved = await next();
+    const selected = selection.assembled;
+    if (selected === undefined) return resolved;
+    const { reasoningEffort: _inherited, ...rest } = resolved;
+    return {
+      ...rest, provider: selected.provider, model: selected.model,
+      ...(selected.reasoningEffort === undefined ? {} : { reasoningEffort: selected.reasoningEffort }),
+    };
+  });
+}
+
+/** Inlined shape of createUserMessage (role + fresh id, frozen). */
+export function userMessage(text) {
+  return Object.freeze({
+    id: randomUUID(),
+    role: 'user',
+    content: [{ type: 'text', text }],
+    source: { kind: 'user' },
+  });
+}
+
+/**
+ * The rejection a worker's ask_user_question receives. Shaped like the host's
+ * UserQuestionError (name + code) so the seam restores it as one and the
+ * model sees the message, the same way the host answers a question from a
+ * child agent that has no human either (DELEGATED_CALLER).
+ */
+export function unattendedQuestion() {
+  const error = new Error(
+    'no one is attending this dsh-crew worker session, so a question cannot be answered and must not be waited on. '
+    + 'Stop and put the unresolved question in your final message so the orchestrator can obtain the required answer or approval. '
+    + 'An unanswered question grants no permission; never select an option automatically.',
+  );
+  error.name = 'UserQuestionError';
+  error.code = 'UNATTENDED_WORKER';
+  return error;
+}
+
+/** Dispatch one ephemeral (one-shot) worker job. */
+export async function spawnOneShot(registry, {
+  task,
+  tier = 'flash',
+  effort,
+  cwd,
+  source = 'api',
+  provider,
+  model,
+  preset,
+  permission,
+  allowConcurrentCwd,
+  allow_concurrent_cwd,
+  maxPermission,
+  max_permission,
+  createWorktree,
+  stall_timeout_sec,
+  stallTimeoutSec,
+  on_approval,
+  onApproval,
+  max_steps,
+  maxSteps,
+  max_output_tokens,
+  maxOutputTokens,
+  report_dir,
+  inline_max_chars,
+  inlineMaxChars,
+  inline_limit,
+  inlineLimit,
+} = {}) {
+  if (!TIERS.includes(tier)) throw new Error(`unknown tier "${tier}"`);
+  // An explicit {provider, model} from the caller wins (the MCP process owns
+  // session-level overrides, exactly as it does for presets); otherwise the
+  // hub's own stored config decides, and failing that the tier default.
+  const cfg = registry.getConfig?.() ?? {};
+  const bound = resolveTierBinding(tier, cfg);
+  const resolvedProvider = typeof provider === 'string' && provider.trim() !== '' ? provider.trim() : bound.provider;
+  const resolvedModel = typeof model === 'string' && model.trim() !== '' ? model.trim() : bound.model;
+  // Issue #1 defence in depth: a caller that reaches this loopback API
+  // directly (skipping the MCP layer's own gate) still may not route a worker
+  // onto a model this plugin was never configured for. Checked BEFORE any
+  // runtime, session, job or lock is created, so a refusal costs nothing.
+  assertBindingAllowed({ provider: resolvedProvider, model: resolvedModel }, cfg);
+  // Effort: one shared resolver. An explicit but invalid effort is a 400,
+  // otherwise spec -> cfg.default_effort -> 'max' (see resolveDefaultEffort).
+  const resolvedEffort = resolveDefaultEffort(effort, cfg);
+  // Validate permission & ceiling before touching cwd, loader, or sessions.
+  const perm = resolveWorkerPermission({
+    permission,
+    allowConcurrentCwd: Boolean(allowConcurrentCwd ?? allow_concurrent_cwd),
+    maxPermission: maxPermission ?? max_permission,
+  });
+  // Accept POSIX, Windows drive (D:\x, C:/x) and UNC (\\srv\share) roots.
+  if (!isAbsoluteCwd(cwd)) throw new Error('cwd must be an absolute path');
+  // One canonical form for the job, the advisory lock and the workspace
+  // lookup: D:/x and D:\x must map to the same workspace on Windows.
+  const cwdPath = canonicalCwd(cwd);
+  await registry.ctx.get('loader')?.await();
+
+  const id = `hub-${registry.nextId++}-${Date.now().toString(36)}`;
+  const sessionId = `session-${randomUUID()}`;
+  const selection = { provider: resolvedProvider, model: resolvedModel, reasoningEffort: resolvedEffort };
+  const presets = registry.ctx.get('agentPresets');
+  const wanted = resolveEffectivePreset({ preset, tier, config: cfg });
+  const presetId = presets === undefined
+    ? undefined
+    : (await presets.resolve(!wanted || wanted === 'default' ? undefined : wanted)).id;
+  const effectivePreset = presetId ?? wanted;
+
+  const resolvedStallTimeoutSec = resolveStallTimeoutSec([
+    { value: stall_timeout_sec },
+    { value: stallTimeoutSec },
+    { value: cfg.stall_timeout_sec },
+    { value: registry.stallTimeoutSec },
+  ]);
+  const resolvedOnApproval = resolveOnApproval([
+    { value: on_approval },
+    { value: onApproval },
+    { value: cfg.on_approval },
+  ]);
+  // Hard budgets: an EXPLICIT value (including `null` = "unlimited") wins
+  // outright, so a dispatch can switch off a config cap. Only a caller that
+  // names neither falls back to the config.
+  const resolvedMaxSteps = (max_steps !== undefined || maxSteps !== undefined)
+    ? resolveOptionalCount([{ value: max_steps }, { value: maxSteps }])
+    : resolveOptionalCount([{ value: cfg.max_steps }]);
+  const resolvedMaxOutputTokens = (max_output_tokens !== undefined || maxOutputTokens !== undefined)
+    ? resolveOptionalCount([{ value: max_output_tokens }, { value: maxOutputTokens }])
+    : resolveOptionalCount([{ value: cfg.max_output_tokens }]);
+
+  const job = {
+    id, sessionId, tier, model: resolvedModel, provider: resolvedProvider, effort: resolvedEffort, task, source, cwd: cwdPath,
+    permission: perm.permission,
+    effective_sandbox_mode: perm.effective_sandbox_mode,
+    preset: effectivePreset,
+    ...(perm.permission_warning ? { permission_warning: perm.permission_warning } : {}),
+    worktree_path: null, isolation: null, degraded_from: null,
+    status: 'running', turn: 0, step: 0, currentTool: null, toolCalls: 0,
+    tokens: { input: 0, output: 0, reasoning: 0 },
+    startedAt: new Date().toISOString(), endedAt: null,
+    result: null, error: null, stopReason: null, handle: null, waiters: [],
+    texts: [],
+    settled: false,
+    _aborting: false,
+    dispose_timed_out: false,
+    dispose_warning: null,
+    lastEventAt: null,
+    lastEventMs: Date.now(),
+    lastTool: null,
+    blockedAction: null,
+    aclDetected: false,
+    _allowAutoDegrade: false,
+    _aclDegrading: false,
+    modifiedFiles: [],
+    _modifiedFilesSet: new Set(),
+    _pendingWriteCalls: new Map(),
+    stallTimer: null,
+    stallTimeoutSec: resolvedStallTimeoutSec,
+    onApproval: resolvedOnApproval,
+    maxSteps: resolvedMaxSteps,
+    maxOutputTokens: resolvedMaxOutputTokens,
+    report_dir: nonBlank(report_dir),
+    inline_max_chars: resolveOffloadInlineMaxChars(inline_max_chars, inlineMaxChars),
+    inline_limit: resolveOffloadInlineLimit(inline_limit, inlineLimit),
+    _disposers: [],
+  };
+  registry.jobs.set(id, job);
+  // Armed BEFORE `agents.create()`: a create that never returns is exactly the
+  // stall this watchdog exists for, so it must not wait for a handle.
+  registry.armStallWatchdog(job);
+
+  const runAttempt = async (attemptCwd, attemptSessionId, allowAutoDegrade) => {
+    let attemptActive = true;
+    let aclDetected = false;
+    let handle = null;
+    // Reset the attempt-scoped ACL state.
+    job.aclDetected = false;
+    job._allowAutoDegrade = Boolean(allowAutoDegrade && perm.permission === 'auto');
+    job._aclDegrading = false;
+
+    const onEvent = (session, event) => {
+      if (!attemptActive) return;
+      if (job.settled || job._aborting || job._aclDegrading) return;
+      applyJobEvent(job, event, () => { aclDetected = true; job.aclDetected = true; });
+      registry.touchStallWatchdog(job);
+      if (!job.settled && !job._aborting) {
+        if (job.maxSteps !== null && job.step > job.maxSteps) {
+          registry.abortForBudget(job, null, `max_steps exceeded (${job.step} > ${job.maxSteps})`).catch((err) => {
+            registry.ctx?.logger?.warn?.(`dsh-crew: budget abort failed for ${job.id}: ${err?.message ?? err}`);
+          });
+        } else if (job.maxOutputTokens !== null && job.tokens.output >= job.maxOutputTokens) {
+          registry.abortForBudget(job, null, `max_output_tokens exceeded (${job.tokens.output} >= ${job.maxOutputTokens})`).catch((err) => {
+            registry.ctx?.logger?.warn?.(`dsh-crew: budget abort failed for ${job.id}: ${err?.message ?? err}`);
+          });
+        } else if (event?.type === 'approval/asked') {
+          registry.handleApprovalAsked(job, event, null).catch((err) => {
+            registry.ctx?.logger?.warn?.(`dsh-crew: approval abort failed for ${job.id}: ${err?.message ?? err}`);
+          });
+        }
+      }
+      registry.publish();
+    };
+
+    try {
+      handle = await registry.ctx.agents.create({
+        sessionId: attemptSessionId,
+        meta: { cwd: attemptCwd, ...(presetId === undefined ? {} : { agentPreset: presetId }) },
+        agentOptions: {
+          provider: selection.provider,
+          model: selection.model,
+          ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+        },
+        setup: async (agentCtx) => {
+          installModelSelection(agentCtx, { current: selection, assembled: undefined });
+          if (presets !== undefined) await presets.mount(agentCtx, presetId);
+          installWorkerQuestionHandoff(agentCtx, job, () => registry.publish());
+          agentCtx.on('session/event', onEvent);
+          agentCtx.on('agent/error', (payload) => {
+            if (!attemptActive) return;
+            if (job.settled || job._aborting || job._aclDegrading) return;
+            const err = payload?.error;
+            if (detectWindowsAclFailure(err)) { aclDetected = true; job.aclDetected = true; }
+            if (job.status !== 'needs_input') job.error = err?.message ?? String(err);
+          });
+        },
+      });
+      job.handle = handle;
+      if (job.settled || job._aborting || job.status === 'needs_input' || job.status === 'cancelled') {
+        job.handle = null;
+        await registry.disposeJobHandle(job, handle);
+        return { aclFailed: false };
+      }
+      try {
+        const wsRegistry = registry.ctx.get('workspaceRegistry');
+        if (wsRegistry !== undefined) {
+          const ws = (await wsRegistry.resolveByPath(attemptCwd)) ?? (await wsRegistry.create(attemptCwd));
+          await ws.attachSession(attemptSessionId);
+        }
+      } catch (err) {
+        registry.ctx.logger?.warn?.(`dsh-crew: workspace attach failed for ${attemptCwd}: ${err?.message ?? err}`);
+      }
+      await handle.agent.whenIdle();
+      if (typeof handle?.agent?.session?.append !== 'function') {
+        throw new Error('agent session does not support sandbox/mode append');
+      }
+      await handle.agent.session.append('sandbox/mode', { mode: perm.effective_sandbox_mode });
+      handle.agent.followup(userMessage(task));
+      await handle.agent.whenIdle();
+      if (job.settled || job._aborting) return { aclFailed: false };
+      if (
+        !job.settled && !job._aborting && job.status !== 'cancelled'
+        && job._aclDegrading === true && allowAutoDegrade && perm.permission === 'auto'
+      ) {
+        attemptActive = false;
+        job._aclDegrading = false;
+        job._allowAutoDegrade = false;
+        job.blockedAction = null;
+        job.handle = null;
+        await registry.disposeJobHandle(job, handle);
+        return { aclFailed: true };
+      }
+      if (job.status !== 'needs_input' && job.status !== 'cancelled') {
+        job.result = job.texts.at(-1) ?? '';
+        job.status = job.stopReason === 'completed' ? 'done' : 'failed';
+      }
+      if (job.status === 'failed' && !job.error) job.error = `turn ended: ${job.stopReason ?? 'unknown'}`;
+      await registry.ctx.sessions.flush(handle.agent.session);
+    } catch (err) {
+      attemptActive = false;
+      if (detectWindowsAclFailure(err)) { aclDetected = true; job.aclDetected = true; }
+      const isAcl = job._aclDegrading === true
+        || aclDetected
+        || job.aclDetected === true
+        || detectWindowsAclFailure([job.error, job.reasonDetail, err]);
+      if (!job.settled && !job._aborting) {
+        job.handle = null;
+        await registry.disposeJobHandle(job, handle);
+      }
+      if (job.settled || job._aborting || job.status === 'cancelled') return { aclFailed: false };
+      if (allowAutoDegrade && perm.permission === 'auto' && isAcl) {
+        job._aclDegrading = false;
+        job._allowAutoDegrade = false;
+        job.blockedAction = null;
+        return { aclFailed: true };
+      }
+      throw err;
+    }
+
+    attemptActive = false;
+    const isAcl = job._aclDegrading === true
+      || aclDetected
+      || job.aclDetected === true
+      || detectWindowsAclFailure([job.error, job.reasonDetail]);
+    if (
+      !job.settled && !job._aborting && job.status !== 'cancelled'
+      && (job._aclDegrading === true || job.status === 'failed')
+      && allowAutoDegrade && perm.permission === 'auto' && isAcl
+    ) {
+      job._aclDegrading = false;
+      job._allowAutoDegrade = false;
+      job.blockedAction = null;
+      job.handle = null;
+      await registry.disposeJobHandle(job, handle);
+      return { aclFailed: true };
+    }
+    return { aclFailed: false };
+  };
+
+  const run = async () => {
+    const first = await runAttempt(cwdPath, sessionId, true);
+    if (first.aclFailed && !job.settled && !job._aborting && job.status !== 'cancelled') {
+      const firstAclError = job.error;
+      const worktreeFn = createWorktree ?? registry.createWorktree ?? createTempWorktree;
+      let wt;
+      try {
+        wt = await worktreeFn({ cwd: cwdPath, jobId: id });
+      } catch (wtErr) {
+        job.status = 'failed';
+        job.error = firstAclError ? `${firstAclError}; ${wtErr?.message ?? wtErr}` : (wtErr?.message ?? String(wtErr));
+        return;
+      }
+      if (job.settled || job._aborting || job.status === 'cancelled') return;
+      const attemptCwd = wt?.cwd ?? wt?.worktreePath;
+      if (!attemptCwd) {
+        job.status = 'failed';
+        job.error = 'auto worktree fallback failed: missing worktree cwd';
+        return;
+      }
+      const retrySessionId = `session-${randomUUID()}`;
+      job.sessionId = retrySessionId;
+      job.worktree_path = wt.worktreePath;
+      job.isolation = 'git-worktree';
+      job.degraded_from = perm.effective_sandbox_mode;
+      job.status = 'running';
+      job.turn = 0;
+      job.step = 0;
+      job.toolCalls = 0;
+      job.tokens = { input: 0, output: 0, reasoning: 0 };
+      job.error = null;
+      job.result = null;
+      job.stopReason = null;
+      job.reasonDetail = undefined;
+      job.currentTool = null;
+      job.lastTool = null;
+      job.blockedAction = null;
+      job.aclDetected = false;
+      job._aclDegrading = false;
+      job._allowAutoDegrade = false;
+      job._pendingWriteCalls.clear();
+      job.texts = [];
+      registry.armStallWatchdog(job);
+      registry.publish();
+      await runAttempt(attemptCwd, retrySessionId, false);
+    }
+  };
+
+  job.promise = run()
+    .catch((err) => {
+      if (job.settled || job._aborting) return;
+      if (job.status === 'running') job.status = 'failed';
+      job.error = job.error ?? (err?.message ?? String(err));
+    })
+    .finally(async () => {
+      registry.clearStallWatchdog(job);
+      if (job._aborting) return;
+      settleJob(registry, job, {
+        status: job.status === 'running' ? 'failed' : job.status,
+        error: job.error ?? undefined,
+        result: job.status === 'needs_input' ? job.result : (job.texts.at(-1) ?? ''),
+      });
+      if (job.persistent !== true) {
+        const handle = job.handle;
+        job.handle = null;
+        await registry.disposeJobHandle(job, handle);
+      }
+    });
+
+  registry.publish();
+  return job;
+}
+
+/**
+ * Enqueue a whole batch — all or nothing.
+ *
+ * Phase one validates every item before starting anything; phase two
+ * suppresses intermediate shard publishes and flushes once at the end.
+ */
+export async function spawnBatch(registry, specs = []) {
+  registry.notifyActivity();
+  if (!Array.isArray(specs) || specs.length === 0) {
+    throw new HubRequestError(
+      'jobs must be a non-empty array',
+      { status: 400, code: 'INVALID_BATCH_ARGS' },
+    );
+  }
+
+  const cfg = registry.getConfig?.() ?? {};
+  const presets = registry.ctx.get('agentPresets');
+  const prepared = [];
+
+  // ---- PHASE 1: validate everything, start nothing ----
+  for (const [index, spec] of specs.entries()) {
+    const fail = (message, code = 'INVALID_BATCH_ARGS') => new HubRequestError(
+      `jobs[${index}]: ${message}`,
+      { status: 400, code },
+    );
+
+    if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) {
+      throw fail('must be an object');
+    }
+    if (spec.persistent === true || nonBlank(spec.sessionId) !== null || nonBlank(spec.session_id) !== null) {
+      throw new HubRequestError(
+        `jobs[${index}]: persistent sessions cannot be batched (a session turn is serial); dispatch it separately`,
+        { status: 400, code: 'PERSISTENT_BATCH_UNSUPPORTED' },
+      );
+    }
+
+    if (typeof spec.task !== 'string' || spec.task.trim() === '') {
+      throw fail('task must be a non-empty string');
+    }
+
+    const tier = nonBlank(spec.tier) ?? 'flash';
+    if (!TIERS.includes(tier)) throw fail(`unknown tier ${JSON.stringify(tier)}`, 'INVALID_TIER');
+    if (spec.tier !== undefined && nonBlank(spec.tier) === null) {
+      throw fail(`tier must be a non-empty string (got ${JSON.stringify(spec.tier)})`, 'INVALID_TIER');
+    }
+
+    const bound = resolveTierBinding(tier, cfg);
+    const resolvedProvider = nonBlank(spec.provider) ?? bound.provider;
+    const resolvedModel = nonBlank(spec.model) ?? bound.model;
+    if (!isBindingAllowed({ provider: resolvedProvider, model: resolvedModel }, cfg)) {
+      const allowed = formatAllowedBindings(cfg);
+      throw new HubRequestError(
+        `jobs[${index}]: model route ${JSON.stringify(`${resolvedProvider}/${resolvedModel}`)} is not configured in dsh-crew-x `
+        + `(allowed: ${allowed.length > 0 ? allowed.join(', ') : 'none configured'})`,
+        { status: 403, code: 'MODEL_NOT_ALLOWED' },
+      );
+    }
+
+    try {
+      resolveDefaultEffort(spec.effort, cfg);
+    } catch (err) {
+      throw new HubRequestError(
+        `jobs[${index}]: ${err?.message ?? String(err)}`,
+        { status: err?.status ?? 400, code: err?.code ?? 'INVALID_EFFORT' },
+      );
+    }
+
+    try {
+      resolveWorkerPermission({
+        permission: spec.permission,
+        allowConcurrentCwd: Boolean(spec.allowConcurrentCwd ?? spec.allow_concurrent_cwd),
+        maxPermission: spec.maxPermission ?? spec.max_permission,
+      });
+    } catch (err) {
+      throw fail(err?.message ?? String(err), err?.code ?? 'INVALID_PERMISSION');
+    }
+    if (!isAbsoluteCwd(spec.cwd)) throw fail('cwd must be an absolute path', 'INVALID_CWD');
+
+    if (presets !== undefined) {
+      const wanted = resolveEffectivePreset({ preset: spec.preset, tier, config: cfg });
+      await presets.resolve(!wanted || wanted === 'default' ? undefined : wanted);
+    }
+
+    prepared.push({ ...spec, tier });
+  }
+
+  // ---- PHASE 2: nothing above threw, so every item may start ----
+  registry._suppressPublish = (registry._suppressPublish ?? 0) + 1;
+  const spawned = [];
+  try {
+    for (const spec of prepared) spawned.push(await registry.spawnOneShot(spec));
+  } finally {
+    registry._suppressPublish -= 1;
+    registry.publish();
+  }
+  return spawned;
+}
