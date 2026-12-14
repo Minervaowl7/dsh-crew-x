@@ -12,7 +12,13 @@ import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { unwrapCmdShim } from './win-spawn.mjs';
 import { readGlobalConfig } from './config-store.mjs';
-import { isKnownTier, listKnownTiers, resolveTierBinding } from './tier-binding.mjs';
+import {
+  formatAllowedBindings,
+  isBindingAllowed,
+  isKnownTier,
+  listKnownTiers,
+  resolveTierBinding,
+} from './tier-binding.mjs';
 import {
   resolveWorkerPermission,
   resolveEffectivePreset,
@@ -209,13 +215,30 @@ export async function startJob({
   // rather than dispatching to "". See tier-binding.mjs and issue #10.
   const explicitProvider = typeof provider === 'string' && provider.trim() !== '' ? provider.trim() : '';
   const explicitModel = typeof model === 'string' && model.trim() !== '' ? model.trim() : '';
+  if ((explicitProvider !== '') !== (explicitModel !== '')) {
+    const err = new Error(
+      `partial model route override is not allowed: provide both provider and model or neither `
+      + `(got provider=${JSON.stringify(explicitProvider)}, model=${JSON.stringify(explicitModel)})`,
+    );
+    err.code = 'MODEL_NOT_ALLOWED';
+    throw err;
+  }
   const bound = (explicitProvider !== '' && explicitModel !== '')
     ? { provider: explicitProvider, model: explicitModel }
     : resolveTierBinding(tier, cfg);
-  const dispatchProvider = explicitProvider || bound.provider;
-  const dispatchModel = explicitModel || bound.model;
+  const dispatchProvider = bound.provider;
+  const dispatchModel = bound.model;
   if (!dispatchProvider || !dispatchModel) {
     throw new Error(`tier ${JSON.stringify(tier)} resolved to an empty provider or model`);
+  }
+  if (!isBindingAllowed({ provider: dispatchProvider, model: dispatchModel }, cfg)) {
+    const allowed = formatAllowedBindings(cfg);
+    const err = new Error(
+      `model route ${JSON.stringify(`${dispatchProvider}/${dispatchModel}`)} is not configured in dsh-crew-x `
+      + `(allowed: ${allowed.length > 0 ? allowed.join(', ') : 'none configured'})`,
+    );
+    err.code = 'MODEL_NOT_ALLOWED';
+    throw err;
   }
   if (!['off', 'high', 'max'].includes(effort)) throw new Error(`unknown effort "${effort}" (expected: off, high, max)`);
 

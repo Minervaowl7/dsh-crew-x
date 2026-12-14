@@ -107,7 +107,7 @@ test('hub runners and routes wire custom_tiers validation, metadata, and realm i
   }
 });
 
-test('standalone startJob resolves custom_tiers from config and fails closed on unknown tier or missing route', async () => {
+test('standalone startJob resolves custom_tiers from config and fails closed on unknown tier, unconfigured route, or partial override', async () => {
   const prevHome = process.env.HOME;
   const prevUserProfile = process.env.USERPROFILE;
   const tempHome = mkdtempSync(join(tmpdir(), 'dsh-crew-jobs-custom-tier-'));
@@ -131,8 +131,11 @@ test('standalone startJob resolves custom_tiers from config and fails closed on 
 
   try {
     writeGlobalConfig({
+      flash_provider: 'deepseek-official',
+      flash_model: 'deepseek-v4-flash',
       custom_tiers: [
         { id: 'local-qwen', provider: 'ollama', model: 'qwen3:32b', preset: 'coder' },
+        { id: 'alt-qwen', provider: 'lmstudio', model: 'qwen2.5-coder', preset: 'default' },
       ],
     });
 
@@ -153,9 +156,9 @@ test('standalone startJob resolves custom_tiers from config and fails closed on 
     assert.equal(launches[0].provider, 'ollama');
     assert.equal(launches[0].model, 'qwen3:32b');
 
-    // 2. Explicit non-empty provider + model override still works for a known tier.
+    // 2. Explicit non-empty provider + model override works when the pair is configured/allowed.
     const explicitJob = await startJob({
-      task: 'explicit route task',
+      task: 'explicit allowed route task',
       tier: 'local-qwen',
       provider: 'lmstudio',
       model: 'qwen2.5-coder',
@@ -166,8 +169,34 @@ test('standalone startJob resolves custom_tiers from config and fails closed on 
     await explicitJob.promise;
     assert.equal(explicitJob.provider, 'lmstudio');
     assert.equal(explicitJob.model, 'qwen2.5-coder');
+    assert.equal(launches[1].provider, 'lmstudio');
+    assert.equal(launches[1].model, 'qwen2.5-coder');
 
-    // 3. Unknown or blank tier fails closed before launching.
+    // 3. Unconfigured (provider, model) pair and cross-slot mixing fail closed (Issue #1).
+    for (const badRoute of [
+      { provider: 'unconfigured-gw', model: 'gpt-6.2-astra' },
+      { provider: 'ollama', model: 'qwen2.5-coder' },
+      { provider: 'ollama', model: '' },
+      { provider: '', model: 'qwen3:32b' },
+      { provider: 'ollama' },
+      { model: 'qwen3:32b' },
+    ]) {
+      await assert.rejects(
+        () => startJob({
+          task: 'disallowed route',
+          tier: 'local-qwen',
+          ...badRoute,
+          cwd: tempCwd,
+          allowConcurrentCwd: true,
+          _deps: { DeepSeekHarness: FakeHarness, env: {}, dotEnv: {} },
+        }),
+        (err) => err?.code === 'MODEL_NOT_ALLOWED',
+        `expected MODEL_NOT_ALLOWED for ${JSON.stringify(badRoute)}`,
+      );
+    }
+    assert.equal(launches.length, 2, 'refused routes must never launch a harness');
+
+    // 4. Unknown or blank tier fails closed before launching.
     for (const badTier of ['unconfigured-tier', '', null]) {
       await assert.rejects(
         () => startJob({
@@ -181,7 +210,7 @@ test('standalone startJob resolves custom_tiers from config and fails closed on 
       );
     }
 
-    // 4. Empty/missing route on a custom tier (if config on disk was removed) fails closed.
+    // 5. Revoked custom tier fails closed once removed from config.
     writeGlobalConfig({ custom_tiers: [] });
     await assert.rejects(
       () => startJob({
