@@ -180,6 +180,10 @@ dsh web
 
 运行分组整合为 **执行模式与 Hub 路由** 卡片，暴露 `mode`、`hub_target`（`auto` / `desktop` / `web`）、`hub_auto_start`、`hub_idle_shutdown_sec`、`hub_profile`、`hub_boot_timeout_sec` 与默认折叠的 **高级：手动固定 Hub 地址**（`hub_url`）：中英双语文案、内联校验（`0..86400` 秒、profile 非空、`1..120` 启动超时），且所有保存都走与面板其余字段相同的 `/config` 串行写入链（`default_timeout_seconds` 位于 **派发默认值** 卡片）。
 
+**自定义挡位（`custom_tiers`）** 支持在面板中配置 `{ id, provider, model, preset }` 命名路由（最多 64 条、ID 大小写不敏感唯一、逐行连通性探针），与内置 `flash` / `pro` 并行管理：
+- **显式按需启用：** 日常派发仍仅使用 `flash` / `pro`（`default_tier`、`tier_policy`、`escalate_on_failure` 保持不变）；仅当用户显式指定自定义模型时，先查询 `dsh_worker_config({})` -> `custom_tiers`（`explicit_opt_in: true`），再传入 `tier: "<custom_id>"`。
+- **Issue #1 严格配对白名单与热更新：** 已配置的 `custom_tiers` 以精确 `(provider, model)` 对并入 `allowed_bindings`（禁止跨槽位混搭），修改 `~/.config/dsh-crew/config.json` 后无需重启 MCP 即可热生效；未知 `tier` 会在入口处快速失败返回 `INVALID_TIER`（零 `cwd` 锁、零 Hub 冷启动）。
+
 ---
 
 ## 架构总览
@@ -303,6 +307,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
   "persistent_session_idle_timeout_minutes": 30,     // 空闲回收阈值（1–1440 分钟）
   "preset_flash": "default",                         // Flash 绑定的 Agent 预设
   "preset_pro": "default",                           // Pro 绑定的 Agent 预设
+  "custom_tiers": [],                                // 自定义命名挡位 [{ id, provider, model, preset }]（仅显式按需启用）
   "report_dir": "",                                  // 留空则写入 <cwd>/.dsh-reports/
   "stall_timeout_sec": 180,                          // 无事件停滞看门狗秒数（0 关闭）
   "on_approval": "abort",                            // abort | wait（触发审批时的策略）

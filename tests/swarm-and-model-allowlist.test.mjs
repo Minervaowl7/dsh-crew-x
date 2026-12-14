@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSwarmDispatcher } from '../src/mcp/swarm-dispatch.mjs';
 import { getCwdLocks } from '../src/cwd-lock.mjs';
+import { readGlobalConfig } from '../src/config-store.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ISOLATED_HOME = mkdtempSync(join(tmpdir(), 'dsh-crew-swarm-home-'));
@@ -686,8 +687,8 @@ test('Wave 2: unknown tier rejects INVALID_TIER in single, batch, and dsh_worker
     // Direct Phase 0 unit check: resolveDispatchHub is never called on INVALID_TIER
     let resolveDispatchHubCalls = 0;
     const dispatcher = createSwarmDispatcher({
-      getSessionConfig: () => ({ enabled: true, default_tier: 'flash', default_effort: 'max', default_timeout_seconds: 60, tier_policy: 'auto' }),
-      syncSessionConfig: () => ({ enabled: true, default_tier: 'flash', default_effort: 'max', default_timeout_seconds: 60, tier_policy: 'auto' }),
+      getSessionConfig: () => ({ ...readGlobalConfig(), enabled: true, default_tier: 'flash', default_effort: 'max', default_timeout_seconds: 60, tier_policy: 'auto' }),
+      syncSessionConfig: () => ({ ...readGlobalConfig(), enabled: true, default_tier: 'flash', default_effort: 'max', default_timeout_seconds: 60, tier_policy: 'auto' }),
       hubRouter: {
         hasSessionRoute: () => false,
         resolveDispatchHub: async () => {
