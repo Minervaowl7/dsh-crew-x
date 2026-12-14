@@ -14,12 +14,23 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const read = (p) => readFileSync(join(root, p), 'utf8');
-const server = read('src/server.mjs');
-const hub = read('src/hub/index.mjs');
+const server = [
+  read('src/server.mjs'),
+  read('src/mcp/swarm-dispatch.mjs'),
+  read('src/mcp/hub-router.mjs'),
+].join('\n');
+const hub = [
+  read('src/hub/index.mjs'),
+  read('src/hub/one-shot-runner.mjs'),
+  read('src/hub/persistent-runner.mjs'),
+  read('src/hub/routes.mjs'),
+  read('src/hub/watchdogs.mjs'),
+  read('src/hub/http-helpers.mjs'),
+].join('\n');
 const jobs = read('src/jobs.mjs');
 
 test('the shared hub and batch payload carries the validated tier binding', () => {
-  assert.ok(server.includes('binding = bindingForTier(tier)'));
+  assert.ok(server.includes('binding = bindingForTier(tier'));
   assert.ok(server.includes('isBindingAllowed(binding, globalConfig)'));
   assert.ok(server.includes('...item.binding,'));
   // v0.4.0 routes every dispatch through the hub this call resolved, so the
@@ -33,7 +44,7 @@ test('the shared hub and batch payload carries the validated tier binding', () =
 test('standalone dispatch carries the same validated binding', () => {
   assert.ok(server.includes('startJob({'));
   assert.ok(server.includes('...item.binding'));
-  assert.ok(server.includes('binding = bindingForTier(tier)'));
+  assert.ok(server.includes('binding = bindingForTier(tier'));
 });
 
 test('the hub no longer keeps its own tier -> model table', () => {

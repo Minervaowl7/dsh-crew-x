@@ -2104,6 +2104,11 @@ test('every module this batch touched imports no host-realm or third-party packa
     'src/status-shard.mjs',
     'src/hub/job-guards.mjs',
     'src/hub/index.mjs',
+    'src/hub/http-helpers.mjs',
+    'src/hub/routes.mjs',
+    'src/hub/one-shot-runner.mjs',
+    'src/hub/persistent-runner.mjs',
+    'src/hub/watchdogs.mjs',
     'src/result-offload.mjs',
     'src/summary-parser.mjs',
   ];
