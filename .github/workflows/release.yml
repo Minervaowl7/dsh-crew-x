@@ -51,11 +51,34 @@ jobs:
             exit 1
           fi
 
+      # Typecheck client before building and publishing.
+      - name: Typecheck client
+        run: pnpm exec tsc -p tsconfig.client.json --noEmit
+
       # Rebuild the committed artifacts from the tagged sources and prove the
-      # bundle still starts: lib/client.js and lib/server.mjs are what the
-      # host actually loads, and a stale one would ship unnoticed.
-      - name: Build and smoke-test the bundle
-        run: pnpm run build && pnpm run smoke:mcp
+      # bundle still matches what is committed and starts cleanly:
+      # lib/client.js and lib/server.mjs are what the host actually loads,
+      # and a stale one would ship unnoticed.
+      - name: Build and verify committed bundles
+        run: pnpm run build && git diff --exit-code lib/
+
+      - name: Run test suite
+        run: node --test tests/*.test.mjs
+
+      - name: Smoke-test cwd
+        run: pnpm run smoke:cwd
+
+      - name: Verify WPC-9 guardrails
+        run: node scripts/verify-wpc9-guardrails.mjs
+
+      - name: Verify WPC-10 client
+        run: node scripts/verify-wpc10-client.mjs
+
+      - name: Verify WPC-14 proc endpoints
+        run: node scripts/verify-wpc14-proc-endpoints.mjs
+
+      - name: Smoke-test MCP bundle
+        run: pnpm run smoke:mcp
 
       # smoke:pack installs the packed tarball the way a user would and is the
       # only check that all four version fields agree. It never ran here, and

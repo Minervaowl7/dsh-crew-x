@@ -1,0 +1,63 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Typecheck client
+        run: pnpm exec tsc -p tsconfig.client.json --noEmit
+
+      - name: Build bundles
+        run: pnpm run build
+
+      - name: Verify committed bundles are up to date
+        run: git diff --exit-code lib/
+
+      - name: Run test suite (non-Windows)
+        if: runner.os != 'Windows'
+        run: node --test tests/*.test.mjs
+
+      - name: Run test suite (Windows)
+        if: runner.os == 'Windows'
+        run: node --test --test-isolation=none tests/*.test.mjs
+
+      - name: Smoke-test cwd
+        run: pnpm run smoke:cwd
+
+      - name: Verify WPC-9 guardrails
+        run: node scripts/verify-wpc9-guardrails.mjs
+
+      - name: Verify WPC-10 client
+        run: node scripts/verify-wpc10-client.mjs
+
+      - name: Verify WPC-14 proc endpoints
+        run: node scripts/verify-wpc14-proc-endpoints.mjs
+
+      - name: Smoke-test MCP bundle
+        run: pnpm run smoke:mcp
+
+      - name: Smoke-test packed tarball
+        if: runner.os == 'Linux'
+        run: pnpm run smoke:pack

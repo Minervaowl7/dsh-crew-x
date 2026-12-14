@@ -46,6 +46,10 @@ function spawnTracked(cmd, args, opts = {}) {
   return child;
 }
 
+function spawnIdle() {
+  return spawnTracked(process.execPath, ['-e', 'setTimeout(() => {}, 300000); /* wpc14-idle */'], { windowsHide: true });
+}
+
 async function waitDead(pid, maxMs = 3000) {
   const deadline = Date.now() + maxMs;
   while (procAlive(pid) && Date.now() < deadline) await sleep(100);
@@ -98,6 +102,7 @@ console.log('== 1b. shard mirror carries pid/pgid into the merged feed ==');
 {
   const shardWriter = createShardWriter('wpc14-verify');
   shardWriter.publish([{ id: 'job-wpc14-fake', status: 'running', pid: 424242, pgid: 424242, startedAt: new Date().toISOString() }]);
+  await shardWriter.flush();
   const merged = readMergedStatus({});
   const mine = merged.find((j) => j.id === 'job-wpc14-fake');
   check('shard mirror keeps pid+pgid (ghost tombstones snapshot this feed)',
@@ -108,7 +113,7 @@ console.log('== 1b. shard mirror carries pid/pgid into the merged feed ==');
 
 // ------------------------------------- deterministic kills with injected ps
 console.log('== 2. killWorkerProcess with injected ps ==');
-const s1 = spawnTracked('sleep', ['300']);
+const s1 = spawnIdle();
 await sleep(300);
 check('sleep spawns and lives', procAlive(s1.pid));
 await (async () => {
@@ -151,7 +156,7 @@ if (!psAvailable) {
   note('SKIPPED: /bin/ps is not executable in this environment (sandbox denies it) - the real-command-line checks above ran with injected ps instead');
 } else {
   note('ps available: running real command-line verification');
-  const s2 = spawnTracked('sleep', ['300']);
+  const s2 = spawnIdle();
   await sleep(300);
   check('real ps: procAlive sees the live sleep', procAlive(s2.pid) === true);
   await (async () => {
@@ -175,12 +180,15 @@ if (!psAvailable) {
   writeFileSync(join(binDir, 'bin.js'), "setInterval(() => {}, 1000);\n");
   const cordis = join(dir, 'worker.cordis.yml');
   writeFileSync(cordis, 'fake\n');
-  const fake = spawnTracked('node', [join(binDir, 'bin.js'), cordis], { detached: true });
+  const fake = spawnTracked(process.execPath, [join(binDir, 'bin.js'), cordis], { detached: true });
   await sleep(500);
   const info = procCommand(fake.pid);
   check('real ps reads the fake runtime command', info.ok === true && isWorkerCommand(info.command));
   const r2 = await killWorkerProcess({ pid: fake.pid, pgid: fake.pid });
-  check('real ps: group kill of the fake runtime succeeds', r2.ok === true && r2.killed === true && r2.group === true);
+  const groupOk = process.platform === 'win32'
+    ? (r2.group === false && r2.degradedFromGroupKill === true)
+    : r2.group === true;
+  check('real ps: group kill of the fake runtime succeeds', r2.ok === true && r2.killed === true && groupOk);
   check('real ps: the fake runtime is dead', await waitDead(fake.pid));
   rmSync(dir, { recursive: true, force: true });
 }
@@ -195,16 +203,16 @@ try {
 if (!pgrepAvailable) {
   note('SKIPPED: pgrep unavailable in this environment');
 } else {
-  const s5 = spawnTracked('sleep', ['300']);
+  const s5 = spawnIdle();
   await sleep(400);
   let cmd = null;
   try {
-    const out5 = execFileSync('pgrep', ['-fl', '^sleep 300$'], { encoding: 'utf8', timeout: 3000 });
+    const out5 = execFileSync('pgrep', ['-fl', 'wpc14-idle'], { encoding: 'utf8', timeout: 3000 });
     const line = out5.split('\n').find((l) => l.startsWith(String(s5.pid) + ' '));
     cmd = line ? line.slice(line.indexOf(' ') + 1) : null;
   } catch { cmd = null; }
-  check('pgrep: real command line of the live sleep process', cmd === 'sleep 300');
-  check('pgrep: the real sleep command rejects the worker check',
+  check('pgrep: real command line of the live idle process', cmd !== null && cmd.includes('wpc14-idle'));
+  check('pgrep: the real idle command rejects the worker check',
     cmd !== null && isWorkerCommand(cmd) === false);
   try { process.kill(s5.pid, 'SIGKILL'); } catch {}
   await waitDead(s5.pid);
@@ -217,7 +225,7 @@ if (!pgrepAvailable) {
   writeFileSync(join(binDir, 'bin.js'), "setInterval(() => {}, 1000);\n");
   const cordis = join(dir, 'worker.cordis.yml');
   writeFileSync(cordis, 'fake\n');
-  const fake = spawnTracked('node', [join(binDir, 'bin.js'), cordis], { detached: true });
+  const fake = spawnTracked(process.execPath, [join(binDir, 'bin.js'), cordis], { detached: true });
   await sleep(500);
   let fakeCmd = null;
   try {
@@ -253,7 +261,10 @@ console.log('== 4. hub route handlers driven through apply(ctx) with a mock webS
     method,
     url,
     socket: { remoteAddress: remote },
-    headers: { host: '127.0.0.1:3080' },
+    headers: {
+      host: '127.0.0.1:3080',
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
     async *[Symbol.asyncIterator]() { if (body !== undefined) yield Buffer.from(body); },
   });
   const call = async (name, method, url, body, remote) => {
@@ -281,7 +292,7 @@ console.log('== 4. hub route handlers driven through apply(ctx) with a mock webS
   check('route proc-kill: invalid pid -> 400', r.status === 400 && r.json?.ok === false);
   r = await call('/proc-kill', 'POST', BASE + '/proc-kill', JSON.stringify({ pid: 5, pgid: 'y' }));
   check('route proc-kill: invalid pgid -> 400', r.status === 400 && r.json?.ok === false);
-  const s4 = spawnTracked('sleep', ['300']);
+  const s4 = spawnIdle();
   await sleep(300);
   r = await call('/proc-kill', 'POST', BASE + '/proc-kill', JSON.stringify({ pid: s4.pid }));
   // Under a ps-denying sandbox this is ps-failed; with real ps it is
@@ -334,7 +345,7 @@ if (routesLive) {
   check('live proc-alive: negative pid -> 400', a.res.status === 400 && a.body?.ok === false);
   a = await getJson('/proc-kill', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pid: 'x' }) });
   check('live proc-kill: invalid pid -> 400', a.res.status === 400 && a.body?.ok === false);
-  const s3 = spawnTracked('sleep', ['300']);
+  const s3 = spawnIdle();
   await sleep(300);
   a = await getJson('/proc-kill', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pid: s3.pid }) });
   check('live proc-kill: sleep 300 refuses (403)', a.res.status === 403 && a.body?.ok === false && a.body?.code === 'not-a-worker');
