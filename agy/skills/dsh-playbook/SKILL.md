@@ -117,6 +117,7 @@ otherwise           -> dsh_worker_result only if a payload needs it (or full_rep
 ```
 
 - Event-driven: consumes the hub's multi-job long-poll `/jobs/wait` in ≤60 s slices, waking on settlement rather than a fixed cadence (falls back to per-job polling only against hubs too old to serve that route).
+- `run` non-empty means some jobs are still live: re-arm exactly the returned `next_watch_cmd`.
 - `--deadline 0` (default) means no wall-clock deadline — a stuck worker is the hub's `stall_timeout_sec` business. A positive `--deadline` exits `2` with a snapshot and ready `next_watch_cmd`, so a timeout is a re-arm, not a lost round.
 - Exit codes: `0` settled · `1` bad arguments or unreachable hub · `2` deadline reached.
 - `--hub-url <url>` pins the watch to one hub base URL (loopback-validated). Run the exact returned `watch_cmd`: it already carries `--hub-url` when the dispatch was routed to a non-default hub, so a re-arm never drifts to another instance.

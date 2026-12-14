@@ -1,0 +1,164 @@
+{
+  "tiers": {
+    "flash": {
+      "tier": "flash",
+      "title": "Flash",
+      "claudeFlavor": "fast and cheap",
+      "claudeScope": "simple, well-scoped subtasks"
+    },
+    "pro": {
+      "tier": "pro",
+      "title": "Pro",
+      "claudeFlavor": "stronger reasoning",
+      "claudeScope": "harder subtasks"
+    }
+  },
+  "hosts": {
+    "claude": {
+      "id": "claude",
+      "toolPrefix": "",
+      "playbook": {
+        "path": "commands/playbook.md",
+        "frontmatter": {
+          "description": "How to dispatch well — choosing flash vs pro, writing self-contained briefs, parallelism, verifying results, and guardrails"
+        },
+        "intro": "When the user asks how to dispatch work to DSH workers — tier choice, writing a brief, parallelism, verifying results, guardrails — answer from the playbook below. Point to the relevant section rather than reciting it whole.",
+        "namespaceNote": null,
+        "forwarderPersistentClause": "(or persistent sessions in Antigravity + Hub mode)",
+        "persistentSessionBounds": "opt-in persistent sessions are Antigravity + Hub only; other hosts fail with `PERSISTENT_SESSIONS_DISABLED` / `PERSISTENT_STANDALONE_UNSUPPORTED`. Review and audit work is always one-shot: a fresh context per verdict.",
+        "hubConfigHint": "",
+        "watchMode": "plugin-dir",
+        "watchPath": "<plugin-dir>/scripts/dsh-watch.mjs",
+        "watchPathNote": null,
+        "reportDirRef": "`report_dir`"
+      },
+      "agent": {
+        "format": "markdown",
+        "paths": {
+          "flash": "agents/ds-flash.md",
+          "pro": "agents/ds-pro.md"
+        },
+        "descriptionTemplate": "One-shot DSH (DeepSeek Harness) worker forwarder on the {{tier}} tier - {{claudeFlavor}}. Delegate {{claudeScope}} and relay the MCP response verbatim.",
+        "quoteDescription": false,
+        "frontmatter": {
+          "model": "haiku"
+        },
+        "mcpContext": "",
+        "includeForwardingModelStep": false,
+        "orchestratorPersistentNote": "",
+        "persistentMode": false
+      }
+    },
+    "agy": {
+      "id": "agy",
+      "toolPrefix": "",
+      "playbook": {
+        "path": "agy/skills/dsh-playbook/SKILL.md",
+        "frontmatter": {
+          "name": "dsh-playbook",
+          "description": "How to dispatch well — choosing flash vs pro, writing self-contained briefs, parallelism, verifying results, and guardrails"
+        },
+        "intro": null,
+        "namespaceNote": null,
+        "forwarderPersistentClause": "or holding a 1:1 opt-in `persistent` session across turns (Antigravity + Hub only)",
+        "persistentSessionBounds": "1:1 binding (one subagent ↔ one session), one turn at a time (`SESSION_BUSY`), locked `cwd` (`SESSION_CWD_MISMATCH`), rotate near 10 turns, and call `dsh_session_close` before the subagent ends (`SESSION_CLOSED`). Review and audit work is always one-shot: a fresh context per verdict.",
+        "hubConfigHint": "",
+        "watchMode": "flowchart",
+        "watchPath": "<repo>/scripts/dsh-watch.mjs",
+        "watchPathNote": null,
+        "reportDirRef": "`report_dir`"
+      },
+      "agent": {
+        "format": "markdown",
+        "paths": {
+          "flash": "agy/agents/ds-flash.md",
+          "pro": "agy/agents/ds-pro.md"
+        },
+        "descriptionTemplate": "One-shot DSH (DeepSeek Harness) worker forwarder on the {{tier}} tier. Spawn a fresh subagent per task; relays the MCP dsh_swarm_worker response verbatim.",
+        "quoteDescription": true,
+        "frontmatter": {
+          "model": "gemini-3.8-flash-low",
+          "subagent": true
+        },
+        "mcpContext": " (provided by the `dsh-crew` MCP server)",
+        "includeForwardingModelStep": true,
+        "orchestratorPersistentNote": "",
+        "persistentMode": true
+      }
+    },
+    "codex": {
+      "id": "codex",
+      "toolPrefix": "",
+      "playbook": {
+        "path": "codex/prompts/dsh-playbook.md",
+        "frontmatter": null,
+        "intro": "When the user asks how to dispatch work to DSH workers — tier choice, writing a brief, parallelism, verifying results, guardrails — answer from the playbook below. Point to the relevant section rather than reciting it whole.",
+        "namespaceNote": null,
+        "forwarderPersistentClause": "(or persistent sessions in Antigravity + Hub mode)",
+        "persistentSessionBounds": "opt-in persistent sessions are Antigravity + Hub only; other hosts fail with `PERSISTENT_SESSIONS_DISABLED` / `PERSISTENT_STANDALONE_UNSUPPORTED`. Review and audit work is always one-shot: a fresh context per verdict.",
+        "hubConfigHint": "",
+        "watchMode": "path-note",
+        "watchPath": "<path-to-dsh-crew-x>/scripts/dsh-watch.mjs",
+        "watchPathNote": "`<path-to-dsh-crew-x>` is the same directory the registered MCP server entry points at (see `args` in the `[mcp_servers.dsh-crew]` block of your Codex config). Use the absolute path.",
+        "reportDirRef": "`report_dir`"
+      },
+      "agent": {
+        "format": "toml",
+        "paths": {
+          "flash": "codex/agents/ds-flash.toml",
+          "pro": "codex/agents/ds-pro.toml"
+        },
+        "descriptionTemplate": "One-shot DeepSeek V4 {{title}} worker forwarder (runs inside DSH). Spawn a fresh agent per task and relay the MCP response verbatim.",
+        "model": "gpt-5.4-mini",
+        "mcpServer": {
+          "name": "dsh-crew",
+          "command": "node",
+          "args": ["<PATH_TO_DSH_CREW_X>/src/server.mjs"],
+          "default_tools_approval_mode": "approve",
+          "tool_timeout_sec": 7200
+        },
+        "mcpContext": "",
+        "includeForwardingModelStep": false,
+        "orchestratorPersistentNote": " `persistent`/`session_id` belong to the orchestrator, not to this forwarder.",
+        "persistentMode": false
+      }
+    },
+    "grok": {
+      "id": "grok",
+      "toolPrefix": "dsh-crew__",
+      "playbook": {
+        "path": "grok/commands/dsh-playbook.md",
+        "frontmatter": {
+          "description": "How to dispatch well — choosing flash vs pro, writing self-contained briefs, parallelism, verifying results, and guardrails"
+        },
+        "intro": "When the user asks how to dispatch work to DSH workers — tier choice, writing a brief, parallelism, verifying results, guardrails — answer from the playbook below. Point to the relevant section rather than reciting it whole.",
+        "namespaceNote": "In this host the dsh-crew MCP tools are namespaced with `dsh-crew__` (for example `dsh-crew__dsh_swarm_worker`).",
+        "forwarderPersistentClause": "(or persistent sessions in Antigravity + Hub mode)",
+        "persistentSessionBounds": "opt-in persistent sessions are Antigravity + Hub only; other hosts fail with `PERSISTENT_SESSIONS_DISABLED` / `PERSISTENT_STANDALONE_UNSUPPORTED`. Review and audit work is always one-shot: a fresh context per verdict.",
+        "hubConfigHint": " Set these through `dsh-crew__dsh_worker_config`.",
+        "watchMode": "path-note",
+        "watchPath": "<path-to-dsh-crew-x>/scripts/dsh-watch.mjs",
+        "watchPathNote": "`<path-to-dsh-crew-x>` is the directory the registered dsh-crew MCP server entry points at (see `args` in the `[mcp_servers.dsh-crew]` block of `~/.grok/config.toml`). Use the absolute path.",
+        "reportDirRef": "`dsh-crew__dsh_worker_config` `report_dir`"
+      },
+      "agent": {
+        "format": "markdown",
+        "paths": {
+          "flash": "grok/agents/ds-flash.md",
+          "pro": "grok/agents/ds-pro.md"
+        },
+        "descriptionTemplate": "One-shot DSH (DeepSeek Harness) worker forwarder on the {{tier}} tier. Spawn a fresh subagent per task and relay the MCP response verbatim.",
+        "quoteDescription": true,
+        "frontmatter": {
+          "prompt_mode": "full",
+          "model": "inherit",
+          "permission_mode": "default"
+        },
+        "mcpContext": " (the dsh-crew MCP server is registered as a user MCP server; its tools are namespaced `dsh-crew__<tool>`)",
+        "includeForwardingModelStep": false,
+        "orchestratorPersistentNote": "",
+        "persistentMode": false
+      }
+    }
+  }
+}

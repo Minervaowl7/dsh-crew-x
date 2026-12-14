@@ -108,8 +108,6 @@ These are enforced by the tool, not preferences:
 node <plugin-dir>/scripts/dsh-watch.mjs --job <id1[,id2...]> --mode any|all --coalesce <sec> --deadline 0 [--hub-url <url>]
 ```
 
-`--hub-url <url>` pins the watch to one hub base URL (loopback-validated). Use the exact `watch_cmd` that was returned — it already carries `--hub-url` when the dispatch was routed to a non-default hub, so a re-arm never drifts to another instance.
-
 The watcher exits with ONE single-line JSON and complete IDs on stdout:
 
 ```json
@@ -120,6 +118,7 @@ The watcher exits with ONE single-line JSON and complete IDs on stdout:
 - `run` non-empty means some jobs are still live: re-arm exactly the returned `next_watch_cmd`.
 - `--deadline 0` (default) means no wall-clock deadline — a stuck worker is the hub's `stall_timeout_sec` business. A positive `--deadline` exits `2` with a snapshot and ready `next_watch_cmd`, so a timeout is a re-arm, not a lost round.
 - Exit codes: `0` settled · `1` bad arguments or unreachable hub · `2` deadline reached.
+- `--hub-url <url>` pins the watch to one hub base URL (loopback-validated). Run the exact returned `watch_cmd`: it already carries `--hub-url` when the dispatch was routed to a non-default hub, so a re-arm never drifts to another instance.
 - `dsh_worker_result` is purely instantaneous — it has no waiting parameter and never waits or polls. Use it for Standalone/CLI jobs (which have no hub route to watch), environments without a shell to run the watcher, or `full_reply: true` to re-read an offloaded body.
 
 ## 6. Verification decoupling, abnormal terminal states & failure circuit-breaker
