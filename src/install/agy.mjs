@@ -1,3 +1,4 @@
+// @ts-check
 // Antigravity (agy) installer and permission rules (Realm-isolated).
 
 import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
@@ -170,6 +171,7 @@ export function agyStatus({ home = homedir() } = {}) {
   };
 }
 
+/** @param {Record<string, any>} [opts] */
 export function installAgy(opts = {}) {
   const { home = homedir() } = opts ?? {};
   migrateLegacyConfigDir({ home });
@@ -278,6 +280,7 @@ export function installAgy(opts = {}) {
   };
 }
 
+/** @param {Record<string, any>} [options] */
 export function uninstallAgy({ home = homedir() } = {}) {
   const actions = [];
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 // Usage: node src/install/cli.mjs <claude|codex|agy|grok|all|hud|uninstall-*> [--statusline] [--project] [--agy-permissions=none|safe|all]
 
 import {

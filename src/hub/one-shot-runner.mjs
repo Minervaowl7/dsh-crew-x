@@ -1,3 +1,4 @@
+// @ts-check
 // One-shot job runner, batch enqueue, and shared dispatch/agent-session
 // helpers for the dsh-crew hub (Hub realm).
 //
@@ -31,6 +32,10 @@ import {
 } from './job-guards.mjs';
 import { HubRequestError } from './persistent-sessions.mjs';
 import { applyJobEvent } from './watchdogs.mjs';
+
+/** @typedef {import('../types.d.ts').DispatchSpec} DispatchSpec */
+/** @typedef {import('../types.d.ts').JobRecord} JobRecord */
+/** @typedef {import('../types.d.ts').TierBinding} TierBinding */
 
 /** True when `value` is a non-blank string; returns trimmed string or `null`. */
 export function nonBlank(value) {
@@ -108,6 +113,11 @@ function validEffort(value) {
  *      effort — an unknown one is a 400 INVALID_EFFORT, never a silent default.
  *   2. Otherwise the first VALID value wins: `specEffort` -> `fallbackEffort`
  *      -> `cfg.default_effort` -> 'max'.
+ *
+ * @param {unknown} specEffort
+ * @param {Record<string, any>} [cfg]
+ * @param {unknown} [fallbackEffort]
+ * @returns {import('../types.d.ts').EffortLevel}
  */
 export function resolveDefaultEffort(specEffort, cfg, fallbackEffort = null) {
   const explicit = specEffort !== undefined
@@ -116,7 +126,7 @@ export function resolveDefaultEffort(specEffort, cfg, fallbackEffort = null) {
   if (explicit && validEffort(specEffort) === null) {
     throw new HubRequestError(`unknown effort ${JSON.stringify(specEffort)}`, { status: 400, code: 'INVALID_EFFORT' });
   }
-  return validEffort(specEffort) ?? validEffort(fallbackEffort) ?? validEffort(cfg?.default_effort) ?? 'max';
+  return /** @type {import('../types.d.ts').EffortLevel} */ (validEffort(specEffort) ?? validEffort(fallbackEffort) ?? validEffort(cfg?.default_effort) ?? 'max');
 }
 
 /** Inlined from @deepseek-ai/dsh-agent model-selection.ts (same semantics). */
@@ -167,7 +177,13 @@ export function unattendedQuestion() {
   return error;
 }
 
-/** Dispatch one ephemeral (one-shot) worker job. */
+/**
+ * Dispatch one ephemeral (one-shot) worker job.
+ *
+ * @param {any} registry
+ * @param {DispatchSpec} [spec]
+ * @returns {Promise<JobRecord>}
+ */
 export async function spawnOneShot(registry, {
   task,
   tier = 'flash',
@@ -257,6 +273,7 @@ export async function spawnOneShot(registry, {
     ? resolveOptionalCount([{ value: max_output_tokens }, { value: maxOutputTokens }])
     : resolveOptionalCount([{ value: cfg.max_output_tokens }]);
 
+  /** @type {JobRecord} */
   const job = {
     id, sessionId, tier, model: resolvedModel, provider: resolvedProvider, effort: resolvedEffort, task, source, cwd: cwdPath,
     permission: perm.permission,
@@ -303,9 +320,9 @@ export async function spawnOneShot(registry, {
     let aclDetected = false;
     let handle = null;
     // Reset the attempt-scoped ACL state.
-    job.aclDetected = false;
+    job.aclDetected = /** @type {boolean} */ (false);
     job._allowAutoDegrade = Boolean(allowAutoDegrade && perm.permission === 'auto');
-    job._aclDegrading = false;
+    job._aclDegrading = /** @type {boolean} */ (false);
 
     const onEvent = (session, event) => {
       if (!attemptActive) return;
@@ -513,6 +530,10 @@ export async function spawnOneShot(registry, {
  *
  * Phase one validates every item before starting anything; phase two
  * suppresses intermediate shard publishes and flushes once at the end.
+ *
+ * @param {any} registry
+ * @param {DispatchSpec[]} [specs]
+ * @returns {Promise<JobRecord[]>}
  */
 export async function spawnBatch(registry, specs = []) {
   registry.notifyActivity();

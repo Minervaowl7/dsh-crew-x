@@ -1,3 +1,4 @@
+// @ts-check
 // Sharded worker-status publishing: every writer (hub process, per-session
 // standalone MCP server) owns one file under ~/.config/dsh-crew/status.d/
 // and readers merge all fresh shards. Kills the last-writer-wins race that a
@@ -134,6 +135,10 @@ export async function writeShardAtomically(file, tmpFile, json, fsOps = {}) {
   return true;
 }
 
+/**
+ * @param {string} kind
+ * @param {{ debounceMs?: number }} [options]
+ */
 export function createShardWriter(kind, { debounceMs } = {}) {
   const writer = `${kind}-${process.pid}`;
   // Per-writer debounce. The HUB publishes on every session event, so it wants
@@ -314,7 +319,11 @@ export function writerProcessAlive(writer) {
   }
 }
 
-/** Merge fresh shards (plus the legacy status.json during transition). */
+/**
+ * Merge fresh shards (plus the legacy status.json during transition).
+ *
+ * @param {{ excludeWriter?: string }} [options]
+ */
 export function readMergedStatus({ excludeWriter } = {}) {
   const jobs = [];
   const now = Date.now();

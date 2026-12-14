@@ -1,3 +1,4 @@
+// @ts-check
 // Cross-platform spawn preparation: turns "run this CLI command" into a
 // spawn() spec that works on Windows as well as POSIX.
 //
@@ -93,6 +94,8 @@ function isExecutableFile(p) {
  *   with every PATHEXT entry in order (`.com` → `.exe` → … → `.cmd` → `.bat`).
  *   Directory hits are skipped: a directory named like the command is not it.
  *
+ * @param {string} cmd
+ * @param {{ env?: Record<string, any>, platform?: string, cwd?: string }} [options]
  * @returns {string|null} absolute path, or null when nothing matches
  */
 export function resolveExecutable(cmd, { env = process.env, platform = process.platform, cwd } = {}) {
@@ -233,9 +236,9 @@ function quoteCmdArg(value) {
  *
  * @param {string} cmd
  * @param {string[]} args
- * @param {object} options            spawn options to preserve (cwd, env, stdio, detached, …)
- * @param {{platform?: string, env?: object}} [ctx]
- * @returns {{command: string, args: string[], options: object}}
+ * @param {Record<string, any>} options   spawn options to preserve (cwd, env, stdio, detached, …)
+ * @param {{platform?: string, env?: Record<string, any>}} [ctx]
+ * @returns {{command: string, args: string[], options: Record<string, any>}}
  */
 export function prepareSpawnSpec(cmd, args = [], options = {}, { platform = process.platform, env } = {}) {
   const effEnv = env ?? process.env;
@@ -243,6 +246,7 @@ export function prepareSpawnSpec(cmd, args = [], options = {}, { platform = proc
   const list = Array.isArray(args) ? args.map((a) => String(a)) : [];
   // windowsHide defaults on: every spawn we make is a background worker, and a
   // console flash is pure noise. An explicit false is honoured.
+  /** @type {Record<string, any>} */
   const base = { ...options, windowsHide: options.windowsHide === false ? false : true };
   const direct = (command) => ({ command, args: list, options: base });
 

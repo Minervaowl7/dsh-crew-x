@@ -1,3 +1,4 @@
+// @ts-check
 // Vision route: lets users paste images into DSH conversations on the
 // text-only DeepSeek models.
 //

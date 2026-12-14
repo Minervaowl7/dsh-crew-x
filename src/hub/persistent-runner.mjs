@@ -1,3 +1,4 @@
+// @ts-check
 // Persistent-session pool, turn runner, Hub-restart recovery, and idle reaper
 // for the dsh-crew hub (Hub realm).
 //
@@ -40,6 +41,10 @@ import {
   installModelSelection,
   userMessage,
 } from './one-shot-runner.mjs';
+
+/** @typedef {import('../types.d.ts').DispatchSpec} DispatchSpec */
+/** @typedef {import('../types.d.ts').JobRecord} JobRecord */
+/** @typedef {import('../types.d.ts').PersistentSessionRecord} PersistentSessionRecord */
 
 // Persistent-session pool limits. The tombstone table is bounded so a
 // long-lived hub cannot grow without limit, while still remembering every
@@ -258,6 +263,11 @@ export async function runPersistentAttempt(registry, rec, job, {
  * Dynamic switching happens here, before the turn runs: tier/effort move the
  * record's `selectionRef.current` and the sandbox mode is re-appended by the
  * attempt itself.
+ *
+ * @param {any} registry
+ * @param {PersistentSessionRecord} rec
+ * @param {DispatchSpec} spec
+ * @returns {JobRecord}
  */
 export function startPersistentTurn(registry, rec, spec) {
   const cfg = registry.getConfig?.() ?? {};
@@ -315,6 +325,7 @@ export function startPersistentTurn(registry, rec, spec) {
     ? resolveOptionalCount([{ value: spec.max_output_tokens }, { value: spec.maxOutputTokens }])
     : resolveOptionalCount([{ value: cfg.max_output_tokens }]);
 
+  /** @type {JobRecord} */
   const job = {
     id: `hub-${registry.nextId++}-${Date.now().toString(36)}`,
     sessionId: rec.sessionId, persistent: true, turnIndex: rec.turns,
@@ -467,7 +478,13 @@ export function startPersistentTurn(registry, rec, spec) {
   return job;
 }
 
-/** Open a NEW persistent session and run its first turn. */
+/**
+ * Open a NEW persistent session and run its first turn.
+ *
+ * @param {any} registry
+ * @param {DispatchSpec} [spec]
+ * @returns {Promise<JobRecord>}
+ */
 export async function spawnPersistentSession(registry, spec = {}) {
   const tier = nonBlank(spec.tier) ?? 'flash';
   if (!TIERS.includes(tier)) throw new Error(`unknown tier "${tier}"`);
@@ -528,7 +545,13 @@ export async function canonicalPresetId(registry, value) {
   }
 }
 
-/** Append one turn to an existing persistent session. */
+/**
+ * Append one turn to an existing persistent session.
+ *
+ * @param {any} registry
+ * @param {DispatchSpec} [spec]
+ * @returns {Promise<JobRecord>}
+ */
 export async function spawnPersistentTurn(registry, spec = {}) {
   registry.notifyActivity();
   const sessionId = nonBlank(spec.sessionId);
@@ -557,7 +580,14 @@ export async function spawnPersistentTurn(registry, spec = {}) {
   }
 }
 
-/** Resume one persisted session after a Hub restart, or fail with SESSION_RESUME_FAILED. */
+/**
+ * Resume one persisted session after a Hub restart, or fail with SESSION_RESUME_FAILED.
+ *
+ * @param {any} registry
+ * @param {string} sessionId
+ * @param {DispatchSpec} [spec]
+ * @returns {Promise<PersistentSessionRecord>}
+ */
 export async function recoverPersistentSession(registry, sessionId, spec = {}) {
   if (registry.closedSessions.has(sessionId)) {
     throw new HubRequestError('session is closed', { status: 409, code: 'SESSION_CLOSED' });
@@ -572,6 +602,12 @@ export async function recoverPersistentSession(registry, sessionId, spec = {}) {
   return resume;
 }
 
+/**
+ * @param {any} registry
+ * @param {string} sessionId
+ * @param {DispatchSpec} [spec]
+ * @returns {Promise<PersistentSessionRecord>}
+ */
 export async function recoverPersistentSessionOnce(registry, sessionId, spec = {}) {
   const fail = (detail) => new HubRequestError(
     `cannot resume persistent session ${sessionId}: ${detail}`,
@@ -688,6 +724,10 @@ export function rememberClosedSession(registry, sessionId, reason) {
  * Destroy one persistent session. The map mutation and the tombstone happen
  * synchronously (so `reapIdleSessions` can be driven from a test); only the
  * runtime teardown is awaited.
+ *
+ * @param {any} registry
+ * @param {string} sessionId
+ * @param {{ reason?: string }} [options]
  */
 export async function closePersistentSession(registry, sessionId, { reason } = {}) {
   const rec = registry.persistentSessions.get(sessionId);

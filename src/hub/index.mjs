@@ -1,3 +1,4 @@
+// @ts-check
 // DSH host plugin: workers-hub (thin facade & state coordinator).
 // Runs DeepSeek workers as first-class in-host agent sessions (visible in the
 // Web UI session list), exposes a loopback jobs API for the CC/Codex MCP shim,
@@ -125,8 +126,14 @@ function clipTask(task, cap = 300) {
 }
 
 export class WorkerRegistry {
+  /**
+   * @param {any} ctx
+   * @param {any} [shard]
+   * @param {Record<string, any>} [options]
+   */
   constructor(ctx, shard = createShardWriter('hub'), options = {}) {
     this.ctx = ctx;
+    /** @type {Map<string, import('../types.d.ts').JobRecord>} */
     this.jobs = new Map();
     this.nextId = 1;
     this.shard = shard;
@@ -143,6 +150,12 @@ export class WorkerRegistry {
     this.settleSeq = 0;
     this.offloadReports = options.offloadReports ?? true;
     this.onActivity = typeof options.onActivity === 'function' ? options.onActivity : null;
+    this._suppressPublish = 0;
+    this._publishDeferred = false;
+    /** @type {string | undefined} */
+    this.reportsFallbackRoot = undefined;
+    /** @type {(() => import('../types.d.ts').GlobalConfig) | undefined} */
+    this.getConfig = undefined;
     if (Number.isFinite(this.reaperIntervalMs) && this.reaperIntervalMs > 0) {
       this.reaperTimer = setInterval(() => {
         if (!(this.reaperIntervalMs > 0)) return;
@@ -154,10 +167,16 @@ export class WorkerRegistry {
     }
   }
 
+  /**
+   * @param {import('../types.d.ts').JobRecord} job
+   * @param {boolean} [withResult]
+   * @returns {import('../types.d.ts').JobView}
+   */
   view(job, withResult = false) {
     const startedMs = Date.parse(job.startedAt);
     const endedMs = job.endedAt ? Date.parse(job.endedAt) : Date.now();
     const durationMs = Number.isFinite(startedMs) && Number.isFinite(endedMs) ? endedMs - startedMs : 0;
+    /** @type {import('../types.d.ts').JobView} */
     const v = {
       id: job.id, sessionId: job.sessionId, tier: job.tier, model: job.model, provider: job.provider,
       effort: job.effort, status: job.status, source: job.source, task: clipTask(job.task),
@@ -306,6 +325,9 @@ export class WorkerRegistry {
     return job;
   }
 
+  /**
+   * @param {{ ids?: string[], mode?: string, timeoutMs?: number, coalesceMs?: number, signal?: any }} [options]
+   */
   async waitMany({ ids, mode = 'all', timeoutMs = 0, coalesceMs = 0, signal } = {}) {
     const wanted = [];
     const seen = new Set();

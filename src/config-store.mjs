@@ -1,3 +1,4 @@
+// @ts-check
 // Persistent global config store (~/.config/dsh-crew/config.json) and JSON
 // helpers shared across the MCP server, hub plugin, and installers.
 //
@@ -11,6 +12,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+
+/** @typedef {import('./types.d.ts').GlobalConfig} GlobalConfig */
 
 export function getConfigDir(home = homedir()) {
   return join(home, '.config', 'dsh-crew');
@@ -59,6 +62,7 @@ export function migrateLegacyConfigDir({ home = homedir() } = {}) {
   return false;
 }
 
+/** @type {GlobalConfig} */
 export const GLOBAL_CONFIG_DEFAULTS = {
   default_tier: 'flash',
   default_effort: 'max',
@@ -135,12 +139,17 @@ export const GLOBAL_CONFIG_DEFAULTS = {
   hub_boot_timeout_sec: 25,
 };
 
+/** @returns {GlobalConfig} */
 export function readGlobalConfig() {
   const raw = readJson(getGlobalConfigFile(), {});
   const parsed = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   return { ...GLOBAL_CONFIG_DEFAULTS, ...parsed };
 }
 
+/**
+ * @param {Partial<GlobalConfig>} [patch]
+ * @returns {GlobalConfig}
+ */
 export function writeGlobalConfig(patch) {
   mkdirSync(getConfigDir(), { recursive: true });
   const next = { ...readGlobalConfig() };

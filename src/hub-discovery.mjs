@@ -1,3 +1,4 @@
+// @ts-check
 // Loopback hub endpoint discovery for DSH Desktop / random-port instances.
 //
 // On Windows (and multi-instance setups) DSH Desktop often binds an ephemeral
@@ -161,8 +162,13 @@ export function readManagedHubDiscovery({ file = DEFAULT_MANAGED_DISCOVERY_FILE 
   return readDiscoveryAt(file);
 }
 
+/** @typedef {import('./types.d.ts').HubDiscoveryEntry} HubDiscoveryEntry */
+
 /**
  * Persist the active loopback hub URL and owning PID atomically.
+ *
+ * @param {{ url?: string, pid?: number, startedAt?: string, kind?: string, profile?: string, managed?: boolean, file?: string }} [options]
+ * @returns {HubDiscoveryEntry}
  */
 export function writeHubDiscovery({ url, pid = process.pid, startedAt, kind, profile, managed, file = DEFAULT_DISCOVERY_FILE } = {}) {
   const normalized = normalizeLoopbackHubUrl(url);
@@ -201,6 +207,9 @@ export function writeHubDiscovery({ url, pid = process.pid, startedAt, kind, pro
 /**
  * Publish the managed-hub record with the managed defaults (`profile: 'web'`,
  * `kind: 'web-managed'`, `managed: true`) into the managed discovery file.
+ *
+ * @param {{ url?: string, pid?: number, startedAt?: string, profile?: string, kind?: string, managed?: boolean, file?: string }} [options]
+ * @returns {HubDiscoveryEntry}
  */
 export function writeManagedHubDiscovery({
   url,
@@ -219,6 +228,9 @@ export function writeManagedHubDiscovery({
  * `url` when given). Returns `false` if `url` is supplied but invalid or if a
  * re-read immediately prior to unlinking shows ownership changed, so a retiring
  * instance never clobbers a newer hub's record.
+ *
+ * @param {{ pid?: number, url?: string | null, file?: string }} [options]
+ * @returns {boolean}
  */
 export function removeHubDiscoveryIfOwned({ pid = process.pid, url, file = DEFAULT_DISCOVERY_FILE } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -241,6 +253,9 @@ export function removeHubDiscoveryIfOwned({ pid = process.pid, url, file = DEFAU
 /**
  * Owner-safe removal of the managed-hub record. Same ownership rules as
  * `removeHubDiscoveryIfOwned`, defaulting to DEFAULT_MANAGED_DISCOVERY_FILE.
+ *
+ * @param {{ pid?: number, url?: string | null, file?: string }} [options]
+ * @returns {boolean}
  */
 export function removeManagedHubDiscoveryIfOwned({ pid = process.pid, url, file = DEFAULT_MANAGED_DISCOVERY_FILE } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return false;

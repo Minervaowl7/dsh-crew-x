@@ -1,3 +1,4 @@
+// @ts-check
 // Per-task permission policy, ceiling enforcement, preset fallback, and
 // Windows ACL failure -> temporary git worktree degradation helpers.
 //
@@ -13,6 +14,7 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
+/** @type {readonly ['read-only', 'workspace-write', 'auto', 'full-access']} */
 export const PERMISSIONS = Object.freeze(['read-only', 'workspace-write', 'auto', 'full-access']);
 
 export const PERMISSION_LEVEL = Object.freeze({
@@ -75,6 +77,9 @@ export function stricterPermission(a, b) {
  * an optional explicit `maxPermission` override. When both are set, the
  * stricter ceiling wins so a caller can never raise its own inherited cap.
  */
+/**
+ * @param {{ maxPermission?: string, env?: Record<string, any> }} [options]
+ */
 export function readMaxPermission({ maxPermission, env = process.env } = {}) {
   const envRaw = env?.[MAX_PERMISSION_ENV];
   const hasEnv = envRaw !== undefined && envRaw !== null && String(envRaw).trim() !== '';
@@ -87,6 +92,15 @@ export function readMaxPermission({ maxPermission, env = process.env } = {}) {
  * Resolve and validate effective task permission, sandbox mode, ceiling, and
  * child cap. Refuses unknown permissions, allow_concurrent_cwd conflicts, and
  * ceiling escalations before any lock or runtime is touched.
+ *
+ * @param {{ permission?: string, allowConcurrentCwd?: boolean, maxPermission?: string, env?: Record<string, any> }} [options]
+ * @returns {{
+ *   permission: import('./types.d.ts').WorkerPermission,
+ *   effective_sandbox_mode: import('./types.d.ts').SandboxMode,
+ *   maxPermission: import('./types.d.ts').WorkerPermission | undefined,
+ *   childMaxPermission: import('./types.d.ts').WorkerPermission | undefined,
+ *   permission_warning?: string,
+ * }}
  */
 export function resolveWorkerPermission({
   permission,
@@ -106,7 +120,7 @@ export function resolveWorkerPermission({
 
   // Method B default: concurrent cwd dispatches default to read-only; exclusive
   // dispatches default to workspace-write (never full-access).
-  const effectivePermission = permission ?? (allowConcurrentCwd ? 'read-only' : 'workspace-write');
+  const effectivePermission = /** @type {import('./types.d.ts').WorkerPermission} */ (permission ?? (allowConcurrentCwd ? 'read-only' : 'workspace-write'));
   const ceiling = readMaxPermission({ maxPermission, env });
 
   if (ceiling !== undefined && PERMISSION_LEVEL[effectivePermission] > PERMISSION_LEVEL[ceiling]) {
@@ -128,7 +142,11 @@ export function resolveWorkerPermission({
   };
 }
 
-/** Resolve the effective agent preset, preferring an explicit non-blank override. */
+/**
+ * Resolve the effective agent preset, preferring an explicit non-blank override.
+ *
+ * @param {{ preset?: string | null, tier?: string, config?: Record<string, any> }} [options]
+ */
 export function resolveEffectivePreset({ preset, tier = 'flash', config = {} } = {}) {
   if (typeof preset === 'string' && preset.trim() !== '') return preset.trim();
   const configured = tier === 'flash' ? config?.preset_flash : config?.preset_pro;
@@ -311,6 +329,8 @@ export function worktreeMarkerPath(worktreePath) {
 /**
  * Record the degradation facts beside a worktree. Best effort: a failure to
  * write the marker must never fail the turn that is already running.
+ *
+ * @param {{ worktreePath?: string, facts?: Record<string, any> }} [options]
  */
 export function writeWorktreeMarker({ worktreePath, facts } = {}) {
   if (typeof worktreePath !== 'string' || worktreePath === '') return null;
@@ -323,7 +343,11 @@ export function writeWorktreeMarker({ worktreePath, facts } = {}) {
   }
 }
 
-/** Read a worktree's degradation marker, or null when it is absent/unreadable. */
+/**
+ * Read a worktree's degradation marker, or null when it is absent/unreadable.
+ *
+ * @param {{ worktreePath?: string }} [options]
+ */
 export function readWorktreeMarker({ worktreePath } = {}) {
   if (typeof worktreePath !== 'string' || worktreePath === '') return null;
   try {
@@ -343,6 +367,9 @@ export function readWorktreeMarker({ worktreePath } = {}) {
  * subdirectory) and falls back to the worktree root for a worktree whose marker
  * predates this file — a worktree with uncommitted work is still strictly better
  * than silently resuming on the original cwd.
+ */
+/**
+ * @param {{ sessionId?: string, baseDir?: string }} [options]
  */
 export function detectPersistedWorktree({ sessionId, baseDir } = {}) {
   const id = typeof sessionId === 'string' ? sessionId.trim() : '';

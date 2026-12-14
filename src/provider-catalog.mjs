@@ -1,3 +1,4 @@
+// @ts-check
 // Enumerates the DSH host's registered LLM providers and their models.
 //
 // Realm discipline: zero @deepseek-ai/* imports. Everything touches ctx.llm

@@ -1,3 +1,4 @@
+// @ts-check
 import { randomBytes } from 'node:crypto';
 
 /** One bounded, side-effect-free host LLM request; never starts a worker. */

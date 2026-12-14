@@ -1,3 +1,4 @@
+// @ts-check
 // Claude Code plugin + statusline HUD installer (Realm-isolated).
 
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -78,6 +79,7 @@ export function claudeStatus({ home = homedir() } = {}) {
   return { installed: claudeInstalled, hud: hudWired };
 }
 
+/** @param {Record<string, any>} [options] */
 export async function installClaudeCode({ home = homedir(), statusline = false, _findBash = findUsableBash, _platform = process.platform } = {}) {
   migrateLegacyConfigDir({ home });
   const actions = [];
@@ -231,6 +233,7 @@ export async function installClaudeCode({ home = homedir(), statusline = false, 
  * Wire the DSH worker segment into an existing claude-hud statusline via its
  * --extra-cmd hook (requires CLAUDE_HUD_ALLOW_EXTRA_CMD=1). Idempotent.
  */
+/** @param {Record<string, any>} [options] */
 export function installHudSegment({ home = homedir(), _findBash = findUsableBash, _platform = process.platform } = {}) {
   const settingsFile = join(home, '.claude', 'settings.json');
   const settings = readJson(settingsFile, null);
@@ -268,6 +271,7 @@ export function installHudSegment({ home = homedir(), _findBash = findUsableBash
   return { ok: true, actions: [...(bak ? [`backup: ${bak}`] : []), 'statusLine: claude-hud now runs worker-segment.sh via --extra-cmd'] };
 }
 
+/** @param {Record<string, any>} [options] */
 export async function uninstallClaudeCode({ home = homedir() } = {}) {
   const actions = [];
   const settingsFile = join(home, '.claude', 'settings.json');

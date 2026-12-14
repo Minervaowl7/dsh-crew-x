@@ -1,3 +1,4 @@
+// @ts-check
 // Loopback HTTP route registration for the dsh-crew hub (Hub realm).
 //
 // REALM RULE (absolute): this file is loaded into the profile realm together

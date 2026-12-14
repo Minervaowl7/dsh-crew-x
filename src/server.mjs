@@ -1,3 +1,4 @@
+// @ts-check
 // MCP stdio server exposing the DSH worker pool to Claude Code / Codex.
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -31,6 +32,9 @@ import {
   text,
 } from './mcp/swarm-dispatch.mjs';
 
+/** @typedef {import('./types.d.ts').GlobalConfig} GlobalConfig */
+/** @typedef {import('./types.d.ts').SessionConfig} SessionConfig */
+
 const server = new McpServer({ name: 'dsh-crew-x', version: '0.4.0' });
 
 const tierSchema = z.enum(['flash', 'pro']).optional().describe('Worker model tier. flash = mechanical, well-scoped work (single-file edits, lookups, formatting); pro = multi-file changes, debugging, design judgment. Omit to use the session default. Ignored when worker= is set.');
@@ -53,6 +57,11 @@ const inlineMaxCharsSchema = z.number().int().min(-1).optional().describe('Inlin
 // layers explicit per-session overrides from `dsh_worker_config` on top.
 const sessionOverrides = Object.create(null);
 
+/**
+ * @param {Partial<SessionConfig> & GlobalConfig} base
+ * @param {Record<string, any>} overrides
+ * @returns {SessionConfig}
+ */
 function buildSessionConfig(base, overrides) {
   return {
     enabled: base.enabled ?? true,
