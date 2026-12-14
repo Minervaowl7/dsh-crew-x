@@ -14,7 +14,7 @@ These describe **where a dispatch looks for a hub** and **whether it may cold-st
 
 | Key | Default | Meaning |
 |---|---|---|
-| `hub_target` | `auto` | `auto` follows the DSH Desktop discovery record first and falls back to a managed web hub; `desktop` uses the Desktop / manual record only and never auto-starts; `web` uses a managed or manual web hub only. |
+| `hub_target` | `auto` | `auto` follows the DSH Desktop discovery record (`hub.json` / `hub_url`) first and falls back to a managed web hub; `desktop` uses the Desktop / manual record only and never auto-starts; `web` uses the managed headless Web Hub (`managed-hub.json` / on-demand cold start) or an explicit `DSHPLUGIN_CREW_HUB` override only — never routes to a Desktop hub (`hub.json`) or `hub_url`. |
 | `hub_auto_start` | `true` | Permission bit for a dispatch to cold-start a managed web hub when nothing is reachable. While `false`, only an already-running hub is used and `auto` degrades to standalone. |
 | `hub_idle_shutdown_sec` | `300` | Idle seconds before an auto-started managed hub shuts itself down, counted only while it has no active waiters, no running jobs and no active persistent sessions. `0` disables idle shutdown. |
 | `hub_profile` | `web` | DSH profile passed as `dsh --profile <name> --no-open --port 0` when auto-starting a managed hub. Non-empty string. |

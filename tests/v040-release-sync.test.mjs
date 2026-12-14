@@ -164,78 +164,110 @@ test('the hub_* defaults agree with the dsh_worker_config schema bounds in src/s
 // 3. settings panel wiring
 // ---------------------------------------------------------------------------
 
-test('src/client/index.tsx exposes and saves all five hub_* keys through the save chain', () => {
-  const panel = read('src', 'client', 'index.tsx');
+test('split src/client/** modules expose and save all five hub_* keys, merged Runtime/Hub card, and hubUrl wiring', () => {
+  const indexSrc = read('src', 'client', 'index.tsx');
+  const copySrc = read('src', 'client', 'copy.ts');
+  const hookSrc = read('src', 'client', 'hooks', 'useCrewConfig.ts');
+  const dispatchSrc = read('src', 'client', 'components', 'DispatchCard.tsx');
+  const runtimeHubSrc = read('src', 'client', 'components', 'RuntimeHubCard.tsx');
+  const stylesSrc = read('src', 'client', 'styles.ts');
+  const customSelectSrc = read('src', 'client', 'components', 'CustomSelect.tsx');
+  const wsGroupSrc = read('src', 'client', 'components', 'WorkspaceGroup.tsx');
+  const clientBundle = [indexSrc, copySrc, hookSrc, dispatchSrc, runtimeHubSrc, stylesSrc, customSelectSrc, wsGroupSrc].join('\n');
 
+  // Decomposition sanity: extracted modules are imported by the orchestrator.
+  assert.match(indexSrc, /from '\.\/copy'/, 'index.tsx must import ./copy');
+  assert.match(indexSrc, /from '\.\/hooks\/useCrewConfig'/, 'index.tsx must import ./hooks/useCrewConfig');
+  assert.match(indexSrc, /from '\.\/components\/RuntimeHubCard'/, 'index.tsx must import ./components/RuntimeHubCard');
+  assert.match(indexSrc, /from '\.\/components\/DispatchCard'/, 'index.tsx must import ./components/DispatchCard');
+
+  // Every hub_* key is referenced and saved through the serialized save chain.
   for (const key of HUB_CONFIG_KEYS) {
-    assert.ok(panel.includes(key), `src/client/index.tsx must reference ${key}`);
-    // Every key goes through the serialized `field(...)` helper or an explicit
-    // `applyPatch({ ... })` — never a bare fetch('/config') that could race.
-    const viaField = new RegExp(`field\\('${key}',`).test(panel);
-    const viaPatch = new RegExp(`applyPatch\\(\\{\\s*${key}:`).test(panel);
+    assert.ok(clientBundle.includes(key), `src/client/** must reference ${key}`);
+    const viaField = new RegExp(`field\\('${key}',`).test(clientBundle);
+    const viaPatch = new RegExp(`applyPatch\\(\\{\\s*${key}:`).test(clientBundle);
     assert.ok(
       viaField || viaPatch,
-      `src/client/index.tsx must save ${key} through field() or applyPatch() so configSaveChainRef serialises it`,
+      `src/client/** must save ${key} through field() or applyPatch() so configSaveChainRef serialises it`,
     );
   }
 
-  // The three draft-validated fields commit through applyPatch explicitly.
-  for (const key of ['hub_idle_shutdown_sec', 'hub_profile', 'hub_boot_timeout_sec']) {
+  // Serial save chain lives in useCrewConfig.ts.
+  assert.ok(hookSrc.includes('configSaveChainRef'), 'useCrewConfig.ts must own configSaveChainRef');
+  for (const key of ['hub_idle_shutdown_sec', 'hub_profile', 'hub_boot_timeout_sec', 'default_timeout_seconds', 'hub_url']) {
     assert.match(
-      panel,
+      hookSrc,
       new RegExp(`applyPatch\\(\\{\\s*${key}:`),
-      `${key} must be committed through applyPatch({ ${key}: ... })`,
+      `${key} must be committed through applyPatch({ ${key}: ... }) in useCrewConfig.ts`,
     );
   }
-  // The two immediate controls: an enum select and a default-true checkbox.
-  assert.match(panel, /field\('hub_target',\s*v\)/, "hub_target must be saved with field('hub_target', v)");
+
+  // Immediate controls in merged RuntimeHubCard.tsx.
+  assert.match(runtimeHubSrc, /field\('hub_target',\s*v\)/, "hub_target must be saved with field('hub_target', v)");
   assert.match(
-    panel,
+    runtimeHubSrc,
     /field\('hub_auto_start',\s*e\.target\.checked\)/,
     "hub_auto_start must be saved with field('hub_auto_start', e.target.checked)",
   );
-  // The checkbox is checked unless explicitly false, matching the true default.
-  assert.match(panel, /checked=\{config\.hub_auto_start !== false\}/, 'hub_auto_start must read as checked when unset');
+  assert.match(runtimeHubSrc, /checked=\{config\.hub_auto_start !== false\}/, 'hub_auto_start must read as checked when unset');
 
   // Drafts + inline errors exist for each validated field, and Escape reverts.
-  for (const state of ['hubIdleDraft', 'hubProfileDraft', 'hubBootDraft']) {
-    assert.ok(panel.includes(state), `the panel must track ${state} so an invalid value is never saved`);
+  for (const state of ['hubIdleDraft', 'hubProfileDraft', 'hubBootDraft', 'timeoutDraft']) {
+    assert.ok(hookSrc.includes(state), `useCrewConfig.ts must track ${state} so an invalid value is never saved`);
   }
-  for (const state of ['hubIdleError', 'hubProfileError', 'hubBootError']) {
-    assert.ok(panel.includes(state), `the panel must render an inline ${state}`);
+  for (const state of ['hubIdleError', 'hubProfileError', 'hubBootError', 'timeoutError']) {
+    assert.ok(clientBundle.includes(state), `src/client/** must render an inline ${state}`);
   }
-  // Bounds mirror the schema: 0..86400 for idle shutdown, 1..120 for boot timeout.
-  assert.match(panel, /HUB_IDLE_MIN\s*=\s*0\b/);
-  assert.match(panel, /HUB_IDLE_MAX\s*=\s*86400\b/);
-  assert.match(panel, /HUB_BOOT_MIN\s*=\s*1\b/);
-  assert.match(panel, /HUB_BOOT_MAX\s*=\s*120\b/);
-  // Escape reverts every draft: each setter is called both by the commit path
-  // and by an Escape handler, so every draft state must be cleared in ≥2 places.
-  for (const setter of ['setHubIdleDraft(null)', 'setHubBootDraft(null)', 'setHubProfileDraft(null)']) {
+  // Bounds mirror the schema: 0..86400 for idle shutdown, 1..120 for boot timeout, 60..7200 for job timeout.
+  assert.match(hookSrc, /HUB_IDLE_MIN\s*=\s*0\b/);
+  assert.match(hookSrc, /HUB_IDLE_MAX\s*=\s*86400\b/);
+  assert.match(hookSrc, /HUB_BOOT_MIN\s*=\s*1\b/);
+  assert.match(hookSrc, /HUB_BOOT_MAX\s*=\s*120\b/);
+  assert.match(hookSrc, /TIMEOUT_MIN\s*=\s*60\b/);
+  assert.match(hookSrc, /TIMEOUT_MAX\s*=\s*7200\b/);
+
+  // Escape reverts every draft: commit path in useCrewConfig.ts + Escape handler in the card.
+  for (const setter of ['setHubIdleDraft(null)', 'setHubBootDraft(null)', 'setHubProfileDraft(null)', 'setTimeoutDraft(null)']) {
     assert.ok(
-      (panel.split(setter).length - 1) >= 2,
+      (clientBundle.split(setter).length - 1) >= 2,
       `${setter} must be reachable from both the commit path and an Escape revert`,
     );
   }
 
+  // P1.2b layout & semantics:
+  // 1) default_timeout_seconds moved to DispatchCard;
+  assert.ok(dispatchSrc.includes('commitTimeout'), 'DispatchCard.tsx must host default_timeout_seconds');
+  assert.equal(runtimeHubSrc.includes('default_timeout_seconds'), false, 'RuntimeHubCard.tsx must not host default_timeout_seconds');
+  // 2) Merged Runtime + Hub card collapses routing in standalone and boot params when desktop or !hub_auto_start;
+  assert.ok(runtimeHubSrc.includes('copy.cardRuntimeHub'), 'RuntimeHubCard.tsx must render the merged cardRuntimeHub');
+  assert.match(runtimeHubSrc, /config\.mode\s*===\s*'standalone'/, 'RuntimeHubCard.tsx must collapse/hint routing in standalone mode');
+  assert.match(runtimeHubSrc, /hubTarget\s*!==\s*'desktop'\s*&&\s*hubAutoStart/, 'RuntimeHubCard.tsx must disable/collapse boot params for desktop or !hub_auto_start');
+  // 3) hub_url lives inside default-collapsed Advanced disclosure with auto-expand on custom value;
+  assert.ok(runtimeHubSrc.includes('copy.hubAdvancedTitle'), 'RuntimeHubCard.tsx must expose the Advanced: Pin Hub URL disclosure');
+  assert.ok(runtimeHubSrc.includes('hasCustomHubUrl'), 'RuntimeHubCard.tsx must auto-expand when hub_url has a non-empty / non-default value');
+  // 4) Uses backend-reported hubUrl instead of window.location.origin;
+  assert.match(indexSrc, /setHubUrl\(/, 'index.tsx must store hubUrl from GET /config');
+  assert.ok(runtimeHubSrc.includes('copy.hubDiscoveryHint(hubUrl)'), 'RuntimeHubCard.tsx must render hubDiscoveryHint(hubUrl)');
+  assert.equal(clientBundle.includes('window.location.origin'), false, 'src/client/** must never use window.location.origin (breaks DSH Desktop dsh-app://app)');
+
   // Bilingual copy: every new string must exist in BOTH COPY.zh and COPY.en.
   for (const marker of [
-    'cardHub:', 'hubTargetDesc:', 'hubAutoStartHint:', 'hubIdleShutdownHint:',
-    'hubIdleInvalid:', 'hubProfileHint:', 'hubProfileEmpty:', 'hubBootTimeoutHint:',
-    'hubBootInvalid:', 'hubPinningHint:',
+    'cardDispatch:', 'cardRuntimeHub:', 'runtimeStandaloneHint:', 'hubTargetDesc:',
+    'hubAutoStartHint:', 'hubIdleShutdownHint:', 'hubIdleInvalid:', 'hubProfileHint:',
+    'hubProfileEmpty:', 'hubBootTimeoutHint:', 'hubBootInvalid:', 'hubPinningHint:',
+    'hubAdvancedTitle:', 'hubAdvancedCustomReminder:',
   ]) {
-    const occurrences = panel.split(marker).length - 1;
+    const occurrences = copySrc.split(marker).length - 1;
     assert.equal(occurrences, 2, `${marker} must exist in both COPY.zh and COPY.en (found ${occurrences})`);
   }
+  // Option A alignment in copy.ts: hub_target="web" never mentions "manual web hub" routing.
+  assert.equal(/managed \/ manual web hub|托管 \/ 手动起的 Web Hub/.test(copySrc), false, 'copy.ts must align hub_target="web" to Option A');
 
-  // The card is mounted in the runtime group, after the execution card. Match
-  // the JSX mount (not the COPY entry, which precedes everything).
-  const runtimeGroupAt = panel.indexOf('{copy.groupRuntime}');
-  const runtimeCardAt = panel.indexOf('block(copy.cardRuntime');
-  const cardAt = panel.indexOf('block(copy.cardHub');
-  assert.ok(runtimeGroupAt >= 0, 'the runtime group header must exist');
-  assert.ok(cardAt > runtimeGroupAt, 'the hub card must be mounted under the runtime group header');
-  assert.ok(cardAt > runtimeCardAt, 'the hub card must follow the execution & connection card');
+  // Merged card is mounted in the runtime group in index.tsx.
+  const runtimeGroupAt = indexSrc.indexOf('{copy.groupRuntime}');
+  const runtimeCardAt = indexSrc.indexOf('<RuntimeHubCard');
+  assert.ok(runtimeGroupAt >= 0, 'the runtime group header must exist in index.tsx');
+  assert.ok(runtimeCardAt > runtimeGroupAt, 'RuntimeHubCard must be mounted under the runtime group header');
 });
 
 // ---------------------------------------------------------------------------

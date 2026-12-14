@@ -11,7 +11,7 @@ Parse the arguments given after this command into key=value pairs: `enabled=true
 
 | Key | Default | Meaning |
 |---|---|---|
-| `hub_target` | `auto` | `auto` follows the DSH Desktop discovery record first and falls back to a managed web hub; `desktop` uses the Desktop / manual record only and never auto-starts; `web` uses a managed or manual web hub only. |
+| `hub_target` | `auto` | `auto` follows the DSH Desktop discovery record (`hub.json` / `hub_url`) first and falls back to a managed web hub; `desktop` uses the Desktop / manual record only and never auto-starts; `web` uses the managed headless Web Hub (`managed-hub.json` / on-demand cold start) or an explicit `DSHPLUGIN_CREW_HUB` override only — never routes to a Desktop hub (`hub.json`) or `hub_url`. |
 | `hub_auto_start` | `true` | Permission bit for a dispatch to cold-start a managed web hub when nothing is reachable. While `false`, only an already-running hub is used and `auto` degrades to standalone. |
 | `hub_idle_shutdown_sec` | `300` | Idle seconds before an auto-started managed hub shuts itself down, counted only while it has no active waiters, no running jobs and no active persistent sessions. `0` disables idle shutdown. |
 | `hub_profile` | `web` | DSH profile passed as `dsh --profile <name> --no-open --port 0` when auto-starting a managed hub. Non-empty string. |
@@ -21,7 +21,7 @@ Parse the arguments given after this command into key=value pairs: `enabled=true
 - Once a dispatch resolves a hub, the job — and any follow-up turn of its persistent session — stays **pinned** to that URL. Re-resolution is deliberately skipped so a session can never migrate between hubs mid-life.
 - A hub that has begun draining answers `503` with `code: "HUB_SHUTTING_DOWN"`; the client retries through that code and re-resolves once the hub exits.
 - `dsh-watch.mjs` accepts `--hub-url <url>` to pin a follow-up watch to the hub that owns the job; `watch_cmd` / `next_watch_cmd` already carry the flag when the dispatch went to a non-default hub.
-- These five keys are **session overrides** of the globals in `~/.config/dsh-crew/config.json`, which the DSH settings panel's "Headless Web Hub & Routing" card writes.
+- These five keys are **session overrides** of the globals in `~/.config/dsh-crew/config.json`, which the DSH settings panel's "Execution & Hub Routing" card writes.
 
 ## Opt-in persistent sessions — the config keys
 

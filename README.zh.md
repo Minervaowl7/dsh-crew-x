@@ -178,7 +178,7 @@ dsh web
   </tr>
 </table>
 
-运行分组下新增 **无头 Web Hub 托管与路由** 卡片，暴露 `hub_target`（`auto` / `desktop` / `web`）、`hub_auto_start`、`hub_idle_shutdown_sec`、`hub_profile` 与 `hub_boot_timeout_sec`：中英双语文案、内联校验（`0..86400` 秒、profile 非空、`1..120` 启动超时），且所有保存都走与面板其余字段相同的 `/config` 串行写入链。
+运行分组整合为 **执行模式与 Hub 路由** 卡片，暴露 `mode`、`hub_target`（`auto` / `desktop` / `web`）、`hub_auto_start`、`hub_idle_shutdown_sec`、`hub_profile`、`hub_boot_timeout_sec` 与默认折叠的 **高级：手动固定 Hub 地址**（`hub_url`）：中英双语文案、内联校验（`0..86400` 秒、profile 非空、`1..120` 启动超时），且所有保存都走与面板其余字段相同的 `/config` 串行写入链（`default_timeout_seconds` 位于 **派发默认值** 卡片）。
 
 ---
 
@@ -321,7 +321,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
 
 | 键 | 默认值 | 行为 |
 |---|---|---|
-| `hub_target` | `auto` | `auto` 先看 DSH Desktop 的发现记录，找不到再按需拉起托管的 Web Hub；`desktop` 只钉 Desktop / 手动起的 Hub，永不自动启动；`web` 只用托管 / 手动起的 Web Hub。 |
+| `hub_target` | `auto` | `auto` 先看 DSH Desktop 的发现记录（`hub.json` / `hub_url`），找不到再按需拉起托管的 Web Hub；`desktop` 只钉 Desktop / 手动起的 Hub，永不自动启动；`web` 仅使用托管无头 Web Hub（`managed-hub.json` / 按需冷启）或显式 `DSHPLUGIN_CREW_HUB` 覆盖，绝不路由到 Desktop（`hub.json`）或 `hub_url`。 |
 | `hub_auto_start` | `true` | 权限位：派发是否允许冷启一个托管的 `dsh --profile <profile> --no-open --port 0`。关闭后只用已运行的 Hub，`auto` 退化为 standalone。 |
 | `hub_idle_shutdown_sec` | `300` | 自动拉起的托管 Hub 空闲多少秒后自行退出；仅在无活跃等待者、无运行中任务且无活跃持久会话时计时。填 `0` 永不自动关停。 |
 | `hub_profile` | `web` | 冷启托管 Hub 时传给 `dsh --profile <name> --no-open --port 0` 的 profile 名，必填。 |
@@ -335,7 +335,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
 #### 关键环境变量
 
 - `DSH_CREW_MAX_PERMISSION` — 强制锁定权限天花板（`read-only` | `workspace-write` | `auto` | `full-access`）。
-- `DSHPLUGIN_CREW_HUB` — 覆盖 `hub.json` 动态发现，固定回环 Hub 地址。
+- `DSHPLUGIN_CREW_HUB` — 覆盖 `hub.json` / `hub_url` 动态发现，固定回环 Hub 地址（也是 `hub_target: "web"` 唯一接受的显式地址）。
 - `DSH_CREW_ORIGIN_CHAIN` / `DSH_CREW_DEPTH` — 跨进程调用链环路拦截与最大嵌套深度（默认 `3`）。
 
 #### 本地验收命令
