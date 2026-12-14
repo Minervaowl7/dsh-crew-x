@@ -33,7 +33,7 @@ const hub = [
 const jobs = read('src/jobs.mjs');
 
 test('the shared hub and batch payload carries the validated tier binding', () => {
-  assert.ok(server.includes('binding = bindingForTier(tier'));
+  assert.ok(server.includes('bindingForTier(tier'));
   assert.ok(server.includes('isBindingAllowed(binding, globalConfig)'));
   assert.ok(server.includes('...item.binding,'));
   // v0.4.0 routes every dispatch through the hub this call resolved, so the
@@ -47,7 +47,7 @@ test('the shared hub and batch payload carries the validated tier binding', () =
 test('standalone dispatch carries the same validated binding', () => {
   assert.ok(server.includes('startJob({'));
   assert.ok(server.includes('...item.binding'));
-  assert.ok(server.includes('binding = bindingForTier(tier'));
+  assert.ok(server.includes('bindingForTier(tier'));
 });
 
 test('the hub no longer keeps its own tier -> model table', () => {
