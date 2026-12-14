@@ -370,9 +370,7 @@ test('hub-launcher.mjs keeps strict realm isolation and never touches the DSH_ e
 });
 
 test('GLOBAL_CONFIG_DEFAULTS carries the five v0.4.0 hub defaults without disturbing existing keys', () => {
-  // Read as text on purpose: importing install.mjs runs a one-time ~/.config
-  // migration against the REAL home, which a launcher test must not trigger.
-  const source = readFileSync(join(ROOT, 'src', 'install', 'install.mjs'), 'utf8');
+  const source = readFileSync(join(ROOT, 'src', 'config-store.mjs'), 'utf8');
   const defaultsStart = source.indexOf('export const GLOBAL_CONFIG_DEFAULTS = {');
   assert.ok(defaultsStart > 0, 'GLOBAL_CONFIG_DEFAULTS must be exported');
   const block = source.slice(defaultsStart, source.indexOf('\n};', defaultsStart));

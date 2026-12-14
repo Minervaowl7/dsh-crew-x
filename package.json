@@ -162,6 +162,9 @@
     "README.*.md",
     "CHANGELOG.md",
     "docs/assets",
+    "!docs/assets/hero-banner.jpg",
+    "!docs/assets/mascot-comic.jpg",
+    "!docs/assets/mascot-emblem.jpg",
     "screenshots.json",
     "LICENSE"
   ],

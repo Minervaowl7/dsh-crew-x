@@ -1,3 +1,4 @@
+// @ts-check
 // Server-side summary block contract & parser for DSH worker reports.
 //
 // Deliberately uses pure JavaScript only (no @deepseek-ai/* imports) so the
@@ -45,6 +46,9 @@ export function resolveSummaryType(permission) {
  * Append the fixed summary block contract to `task` based on effective
  * `permission`. Idempotent: if `task` already contains the required contract
  * keywords for its type, returns `task` unchanged.
+ *
+ * @param {string} task
+ * @param {{ permission?: string | null }} [options]
  */
 export function appendSummaryContract(task, { permission } = {}) {
   const base = typeof task === 'string' ? task : String(task ?? '');
@@ -94,6 +98,9 @@ function normalizeSectionItems(rawItems) {
  * Parse a worker response's leading summary block.
  * Tolerates leading/trailing whitespace and a leading Markdown code fence.
  * Returns `{ summary, summary_missing }`.
+ *
+ * @param {string} text
+ * @param {{ permission?: string | null }} [options]
  */
 export function parseWorkerSummary(text, { permission } = {}) {
   if (typeof text !== 'string' || text.trim() === '') {

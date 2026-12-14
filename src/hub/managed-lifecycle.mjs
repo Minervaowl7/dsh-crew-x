@@ -1,3 +1,4 @@
+// @ts-check
 // Managed web-hub lifecycle: idle self-shutdown, single-instance fencing and
 // the draining critical section for a hub the launcher cold-started.
 //

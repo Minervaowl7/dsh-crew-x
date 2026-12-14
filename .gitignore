@@ -26,6 +26,7 @@ CLAUDE.md
 
 # logo design iterations stay local
 docs/images/dsh-crew-logo-v*.png
+docs/onboarding.html
 .dsh-reports/
 
 # PowerShell module-analysis cache that a shell can drop here when it resolves

@@ -1124,7 +1124,15 @@ test('the session routes answer with the pool, map HubRequestError status/code, 
 // ---------- 14. realm isolation ----------
 
 test('the persistent-session modules import no host-realm packages', () => {
-  for (const file of ['src/hub/persistent-sessions.mjs', 'src/hub/index.mjs']) {
+  for (const file of [
+    'src/hub/persistent-sessions.mjs',
+    'src/hub/index.mjs',
+    'src/hub/http-helpers.mjs',
+    'src/hub/routes.mjs',
+    'src/hub/one-shot-runner.mjs',
+    'src/hub/persistent-runner.mjs',
+    'src/hub/watchdogs.mjs',
+  ]) {
     const source = readFileSync(join(ROOT, file), 'utf8');
     for (const line of source.split('\n')) {
       if (!/^\s*(?:import|export)\b/.test(line)) continue;

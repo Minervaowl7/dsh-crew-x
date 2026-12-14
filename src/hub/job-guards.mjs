@@ -1,3 +1,4 @@
+// @ts-check
 // Pure lifecycle guards for hub turn jobs (Hub realm).
 //
 // Everything here is either plain data or logic over plain objects, so it can
@@ -129,6 +130,10 @@ export function resolveStallTimeoutSec(candidates, fallback = DEFAULT_STALL_TIME
  *
  * An unrecognised value is NOT passed through — it degrades to the default, so
  * a typo can never turn an unattended escalation into an indefinite wait.
+ *
+ * @param {Array<{ value: unknown }>} candidates
+ * @param {import('../types.d.ts').OnApprovalPolicy} [fallback]
+ * @returns {import('../types.d.ts').OnApprovalPolicy}
  */
 export function resolveOnApproval(candidates, fallback = 'abort') {
   for (const { value } of candidates) {
@@ -274,6 +279,10 @@ export function recordModifiedPaths(modifiedSet, { pendingPath = null, metaPaths
  * BEFORE `publish()` and the waiters are woken, so a job released into a
  * caller's hands already carries its summary/report. It is contained: an
  * offload that throws must never strand a caller blocked in `wait()`.
+ *
+ * @param {any} registry
+ * @param {import('../types.d.ts').JobRecord | null | undefined} job
+ * @param {{ status?: string, stopReason?: string | null, error?: string | null, result?: string | null, rec?: import('../types.d.ts').PersistentSessionRecord | null }} [outcome]
  */
 export function settleJob(registry, job, { status, stopReason, error, result, rec } = {}) {
   if (!job || job.settled === true) return false;

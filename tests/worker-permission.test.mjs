@@ -817,7 +817,11 @@ test('MCP server exposes permission & preset schemas and enforces ceiling/concur
 });
 
 test('server dispatches always cap child maxPermission to perm.childMaxPermission', async () => {
-  const serverSource = readFileSync(join(ROOT, 'src', 'server.mjs'), 'utf8');
+  const serverSource = [
+    readFileSync(join(ROOT, 'src', 'server.mjs'), 'utf8'),
+    readFileSync(join(ROOT, 'src', 'mcp', 'swarm-dispatch.mjs'), 'utf8'),
+    readFileSync(join(ROOT, 'src', 'mcp', 'hub-router.mjs'), 'utf8'),
+  ].join('\n');
   // All Hub single/batch and Standalone dispatch sites consume one shared
   // payload/adapter; that shared construction must cap the child permission.
   assert.ok(serverSource.includes('maxPermission: perm.childMaxPermission'));

@@ -1,3 +1,4 @@
+// @ts-check
 // Which LLM route a worker tier dispatches to.
 //
 // Historically each tier was two constants: provider "deepseek-official" plus
@@ -12,6 +13,10 @@
 // here. That keeps one configuration surface instead of three (DSH's own
 // provider settings, this plugin's custom-provider list for the vision route,
 // and a third one for workers).
+
+/** @typedef {import('./types.d.ts').TierBinding} TierBinding */
+/** @typedef {import('./types.d.ts').TierName} TierName */
+/** @typedef {import('./types.d.ts').GlobalConfig} GlobalConfig */
 
 /** The built-in DeepSeek route for each tier — the behaviour before #10. */
 export const DEFAULT_TIER_BINDING = Object.freeze({
@@ -34,6 +39,9 @@ function configured(value) {
  * naming only a provider keeps the tier's model id (an OpenAI-compatible
  * gateway that serves the same model name). A blank value is not a
  * configuration — it falls back rather than dispatching to "".
+ * @param {TierName|string} tier
+ * @param {Partial<GlobalConfig>} [config]
+ * @returns {TierBinding}
  */
 export function resolveTierBinding(tier, config = {}) {
   const fallback = DEFAULT_TIER_BINDING[tier];

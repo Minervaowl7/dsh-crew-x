@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { GLOBAL_CONFIG_DEFAULTS } from '../src/install/install.mjs';
+import { GLOBAL_CONFIG_DEFAULTS } from '../src/config-store.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_PATH = join(ROOT, 'src', 'server.mjs');

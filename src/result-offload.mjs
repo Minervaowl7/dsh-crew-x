@@ -1,3 +1,4 @@
+// @ts-check
 // Large-result & failed-job report offloading for DSH workers.
 //
 // Deliberately imports ONLY Node built-ins and ./summary-parser.mjs (zero
@@ -81,6 +82,9 @@ function resolveInlineMaxChars(inlineMaxChars) {
  *   3. `inlineMaxChars` given -> pure-character test `text.length > inlineMaxChars`.
  *   4. only legacy `inlineLimit` given -> the old token/char double threshold.
  *   5. neither given -> pure-character test against DEFAULT_INLINE_MAX_CHARS.
+ */
+/**
+ * @param {{ result?: unknown, tokens?: { output?: number } | null, inlineLimit?: number | null, inlineMaxChars?: number | null, fullReply?: boolean }} [options]
  */
 export function shouldOffloadResult({ result, tokens, inlineLimit, inlineMaxChars, fullReply } = {}) {
   const text = toResultText(result);
@@ -208,6 +212,7 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
+/** @param {Date | number} [date] */
 export function formatReportTimestamp(date = new Date()) {
   const d = date instanceof Date ? date : new Date(date);
   return (
@@ -232,6 +237,9 @@ export function workspaceSlug(cwd) {
   return `${base}-${hash}`;
 }
 
+/**
+ * @param {{ cwd?: string, reportDir?: string }} [options]
+ */
 export function resolveReportTarget({ cwd, reportDir } = {}) {
   const workDir = resolve(String(cwd || process.cwd()));
   const defaultDir = resolve(workDir, '.dsh-reports');
@@ -244,6 +252,9 @@ export function resolveReportTarget({ cwd, reportDir } = {}) {
   };
 }
 
+/**
+ * @param {{ fallbackRoot?: string, env?: Record<string, any>, homeDir?: string }} [options]
+ */
 export function resolveFallbackReportsRoot({ fallbackRoot, env, homeDir } = {}) {
   if (typeof fallbackRoot === 'string' && fallbackRoot.trim() !== '') {
     return resolve(fallbackRoot.trim());
@@ -309,6 +320,10 @@ function describeBlockedAction(blockedAction) {
   return String(blockedAction).replace(/\s+/g, ' ');
 }
 
+/**
+ * @param {any} job
+ * @param {{ summaryMissing?: boolean }} [options]
+ */
 export function formatReportMarkdown(job, { summaryMissing } = {}) {
   const tokens = job?.tokens ?? {};
   const lines = [
@@ -362,6 +377,17 @@ export function formatReportMarkdown(job, { summaryMissing } = {}) {
  * Exported because the HUB now writes a report at settlement time, and it must
  * use the exact same path/fallback/.gitignore rules as the MCP-layer offload —
  * two implementations of "where does a report live" would drift.
+ *
+ * @param {{
+ *   job: any,
+ *   markdown: string,
+ *   reportDir?: string,
+ *   fallbackRoot?: string,
+ *   env?: Record<string, any>,
+ *   homeDir?: string,
+ *   now?: Date | number,
+ *   fsOps?: typeof DEFAULT_FS_OPS,
+ * }} options
  */
 export function writeReportWithFallback({
   job,
@@ -417,6 +443,8 @@ export function writeReportWithFallback({
  *   `result` capped at `min(charCap, PARTIAL_RESULT_PREVIEW_LIMIT)` unless
  *   `fullReply === true` / `inlineMaxChars === -1`, in which case the partial
  *   result is returned verbatim.
+ * @param {any} view
+ * @param {Record<string, any>} [options]
  */
 export function offloadWorkerResult(view, options = {}) {
   if (!view || typeof view !== 'object' || view.status === 'running' || !view.id) {

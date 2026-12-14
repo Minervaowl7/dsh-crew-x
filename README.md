@@ -178,7 +178,7 @@ dsh web
   </tr>
 </table>
 
-The runtime group also carries a **Headless Web Hub & Routing** card exposing `hub_target` (`auto` / `desktop` / `web`), `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile` and `hub_boot_timeout_sec` — bilingual copy, inline validation (`0..86400` seconds, non-empty profile, `1..120` boot timeout) and every save serialised through the same `/config` write chain as the rest of the panel.
+The runtime group carries the merged **Execution & Hub Routing** card exposing `mode`, `hub_target` (`auto` / `desktop` / `web`), `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, and a collapsed-by-default **Advanced: Pin Hub URL** disclosure (`hub_url`) — bilingual copy, inline validation (`0..86400` seconds, non-empty profile, `1..120` boot timeout) and every save serialised through the same `/config` write chain as the rest of the panel (`default_timeout_seconds` lives in **Dispatch defaults**).
 
 ---
 
@@ -321,7 +321,7 @@ Exit codes: `0` settled · `1` bad arguments or unreachable Hub · `2` deadline 
 
 | Key | Default | Behaviour |
 |---|---|---|
-| `hub_target` | `auto` | `auto` follows the DSH Desktop discovery record first, then a managed web hub; `desktop` pins the Desktop / manual record and never auto-starts; `web` uses a managed or manual web hub only. |
+| `hub_target` | `auto` | `auto` follows the DSH Desktop discovery record (`hub.json` / `hub_url`) first, then a managed web hub; `desktop` pins the Desktop / manual record and never auto-starts; `web` uses the managed headless Web Hub (`managed-hub.json` / on-demand cold start) or `DSHPLUGIN_CREW_HUB` only — never routes to a Desktop hub (`hub.json`) or `hub_url`. |
 | `hub_auto_start` | `true` | Permission bit: may a dispatch cold-start a managed `dsh --profile <profile> --no-open --port 0`? While `false`, only an already-running hub is used and `auto` degrades to standalone. |
 | `hub_idle_shutdown_sec` | `300` | Idle seconds before an auto-started managed hub exits, counted only while it has no active waiters, no running jobs and no active persistent sessions. `0` disables idle shutdown. |
 | `hub_profile` | `web` | DSH profile passed to `dsh --profile <name> --no-open --port 0`. Non-empty. |
@@ -335,7 +335,7 @@ Exit codes: `0` settled · `1` bad arguments or unreachable Hub · `2` deadline 
 #### Environment Variables
 
 - `DSH_CREW_MAX_PERMISSION` — Non-escalating permission ceiling (`read-only` | `workspace-write` | `auto` | `full-access`).
-- `DSHPLUGIN_CREW_HUB` — Override `hub.json` discovery with a fixed loopback Hub URL.
+- `DSHPLUGIN_CREW_HUB` — Override `hub.json` / `hub_url` discovery with a fixed loopback Hub URL (and the only explicit URL honored by `hub_target: "web"`).
 - `DSH_CREW_ORIGIN_CHAIN` / `DSH_CREW_DEPTH` — Cross-process dispatch cycle guard & recursion depth cap (default `3`).
 
 #### Local Verification Gates

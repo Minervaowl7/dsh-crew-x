@@ -17,7 +17,13 @@ import { fileURLToPath } from 'node:url';
 import { unattendedQuestion } from '../src/hub/index.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const hub = readFileSync(join(root, 'src/hub/index.mjs'), 'utf8');
+const hub = [
+  readFileSync(join(root, 'src/hub/index.mjs'), 'utf8'),
+  readFileSync(join(root, 'src/hub/one-shot-runner.mjs'), 'utf8'),
+  readFileSync(join(root, 'src/hub/persistent-runner.mjs'), 'utf8'),
+  readFileSync(join(root, 'src/hub/watchdogs.mjs'), 'utf8'),
+  readFileSync(join(root, 'src/hub/routes.mjs'), 'utf8'),
+].join('\n');
 
 test('the rejection is one the host restores as a UserQuestionError', () => {
   // dsh-user-questions restores a rejection only when name, message and

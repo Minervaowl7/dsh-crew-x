@@ -3,7 +3,7 @@
 // standalone mode. Always exercises the path the user actually installed.
 
 import { hubAvailable, hub } from '../src/hub-client.mjs';
-import { readGlobalConfig } from '../src/install/install.mjs';
+import { readGlobalConfig } from '../src/config-store.mjs';
 
 try {
   const hubUrl = process.env.DSHPLUGIN_CREW_HUB ?? process.env.DSH_CREW_HUB ?? readGlobalConfig().hub_url;

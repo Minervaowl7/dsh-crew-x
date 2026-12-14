@@ -1029,7 +1029,9 @@ test('dsh_swarm_worker DOES auto-start a managed web hub when allowed', { timeou
       mode: 'hub',
       hub_target: 'web',
       hub_auto_start: true,
-      hub_boot_timeout_sec: 1,
+      // Fake `dsh` exits immediately with code 3, so boot still fails fast; a 10s
+      // budget avoids racing Windows `cmd.exe` + `node.exe` shim startup latency.
+      hub_boot_timeout_sec: 10,
       hub_profile: 'web',
     }),
   });
@@ -1167,7 +1169,7 @@ test('a persistent session stays pinned to its hub and dsh_session_close cleans 
 
 test('route maps are bounded so a long-lived session cannot grow them forever', async () => {
   // The cap is a source-level invariant: the maps must evict, not accumulate.
-  const source = readFileSync(join(ROOT, 'src', 'server.mjs'), 'utf8');
+  const source = readFileSync(join(ROOT, 'src', 'mcp', 'hub-router.mjs'), 'utf8');
   assert.match(source, /const MAX_ROUTE_ENTRIES = 2000;/);
   assert.match(source, /const hubJobRoutes = new Map\(\)/);
   assert.match(source, /const hubSessionRoutes = new Map\(\)/);
@@ -1179,10 +1181,14 @@ test('route maps are bounded so a long-lived session cannot grow them forever', 
 });
 
 test('read-only tools pass allowAutoStart: false and dispatch paths pass true', async () => {
-  const source = readFileSync(join(ROOT, 'src', 'server.mjs'), 'utf8');
+  const source = [
+    readFileSync(join(ROOT, 'src', 'server.mjs'), 'utf8'),
+    readFileSync(join(ROOT, 'src', 'mcp', 'hub-router.mjs'), 'utf8'),
+    readFileSync(join(ROOT, 'src', 'mcp', 'swarm-dispatch.mjs'), 'utf8'),
+  ].join('\n');
   // Every read/control site must resolve without launch permission.
-  const falseCount = (source.match(/resolveHubOptions\(false\)/g) ?? []).length;
-  const trueCount = (source.match(/resolveHubOptions\(true\)/g) ?? []).length;
+  const falseCount = (source.match(/resolve(?:HubOptions|Target)\(false\)/g) ?? []).length;
+  const trueCount = (source.match(/resolve(?:HubOptions|Target)\(true\)/g) ?? []).length;
   assert.ok(falseCount >= 4, `expected at least 4 read-only resolutions, saw ${falseCount}`);
   assert.ok(trueCount >= 2, `expected the dispatch/probe paths to allow launch, saw ${trueCount}`);
 });
