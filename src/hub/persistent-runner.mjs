@@ -17,7 +17,7 @@ import {
   detectPersistedWorktree,
   writeWorktreeMarker,
 } from '../permission-policy.mjs';
-import { resolveTierBinding, TIERS } from '../tier-binding.mjs';
+import { isKnownTier, resolveTierBinding } from '../tier-binding.mjs';
 import {
   resolveOnApproval,
   resolveOptionalCount,
@@ -271,8 +271,11 @@ export async function runPersistentAttempt(registry, rec, job, {
  */
 export function startPersistentTurn(registry, rec, spec) {
   const cfg = registry.getConfig?.() ?? {};
+  if (spec.tier !== undefined && nonBlank(spec.tier) === null) {
+    throw new HubRequestError(`tier must be a non-empty string (got ${JSON.stringify(spec.tier)})`, { status: 400, code: 'INVALID_TIER' });
+  }
   const tier = nonBlank(spec.tier) ?? rec.tier ?? 'flash';
-  if (!TIERS.includes(tier)) {
+  if (!isKnownTier(tier, cfg)) {
     throw new HubRequestError(`unknown tier ${JSON.stringify(tier)}`, { status: 400, code: 'INVALID_TIER' });
   }
   const bound = resolveTierBinding(tier, cfg);
@@ -486,9 +489,14 @@ export function startPersistentTurn(registry, rec, spec) {
  * @returns {Promise<JobRecord>}
  */
 export async function spawnPersistentSession(registry, spec = {}) {
-  const tier = nonBlank(spec.tier) ?? 'flash';
-  if (!TIERS.includes(tier)) throw new Error(`unknown tier "${tier}"`);
   const cfg = registry.getConfig?.() ?? {};
+  if (spec.tier !== undefined && nonBlank(spec.tier) === null) {
+    throw new HubRequestError(`tier must be a non-empty string (got ${JSON.stringify(spec.tier)})`, { status: 400, code: 'INVALID_TIER' });
+  }
+  const tier = nonBlank(spec.tier) ?? 'flash';
+  if (!isKnownTier(tier, cfg)) {
+    throw new HubRequestError(`unknown tier ${JSON.stringify(tier)}`, { status: 400, code: 'INVALID_TIER' });
+  }
   const effort = resolveDefaultEffort(spec.effort, cfg);
   const perm = resolveWorkerPermission({
     permission: spec.permission,
@@ -617,7 +625,13 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
   if (!isAbsoluteCwd(spec.cwd)) throw fail('cwd must be an absolute path to resume a session');
   const cwdPath = canonicalCwd(spec.cwd);
   const cfg = registry.getConfig?.() ?? {};
+  if (spec.tier !== undefined && nonBlank(spec.tier) === null) {
+    throw new HubRequestError(`tier must be a non-empty string (got ${JSON.stringify(spec.tier)})`, { status: 400, code: 'INVALID_TIER' });
+  }
   const tier = nonBlank(spec.tier) ?? nonBlank(cfg.default_tier) ?? 'flash';
+  if (!isKnownTier(tier, cfg)) {
+    throw new HubRequestError(`unknown tier ${JSON.stringify(tier)}`, { status: 400, code: 'INVALID_TIER' });
+  }
   const effort = resolveDefaultEffort(spec.effort, cfg);
   const bound = resolveTierBinding(tier, cfg);
   const provider = nonBlank(spec.provider) ?? bound.provider;

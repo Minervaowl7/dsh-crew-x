@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { unwrapCmdShim } from './win-spawn.mjs';
+import { readGlobalConfig } from './config-store.mjs';
+import { isKnownTier, listKnownTiers, resolveTierBinding } from './tier-binding.mjs';
 import {
   resolveWorkerPermission,
   resolveEffectivePreset,
@@ -197,14 +199,24 @@ export async function startJob({
   preset,
   _deps,
 }) {
-  const tierInfo = TIERS[tier];
-  if (!tierInfo) throw new Error(`unknown tier "${tier}" (expected: ${Object.keys(TIERS).join(', ')})`);
+  const cfg = readGlobalConfig();
+  if (!isKnownTier(tier, cfg)) {
+    throw new Error(`unknown tier ${JSON.stringify(tier)} (expected: ${listKnownTiers(cfg).join(', ')})`);
+  }
   // The caller (the MCP server, which owns session-level config) may bind this
   // tier to a route the HOST has configured — a local model, typically. Blank
-  // is not a binding: it falls back to the tier's built-in DeepSeek route
+  // is not a binding: it falls back to the tier's configured/built-in route
   // rather than dispatching to "". See tier-binding.mjs and issue #10.
-  const dispatchProvider = typeof provider === 'string' && provider.trim() !== '' ? provider.trim() : 'deepseek-official';
-  const dispatchModel = typeof model === 'string' && model.trim() !== '' ? model.trim() : tierInfo.model;
+  const explicitProvider = typeof provider === 'string' && provider.trim() !== '' ? provider.trim() : '';
+  const explicitModel = typeof model === 'string' && model.trim() !== '' ? model.trim() : '';
+  const bound = (explicitProvider !== '' && explicitModel !== '')
+    ? { provider: explicitProvider, model: explicitModel }
+    : resolveTierBinding(tier, cfg);
+  const dispatchProvider = explicitProvider || bound.provider;
+  const dispatchModel = explicitModel || bound.model;
+  if (!dispatchProvider || !dispatchModel) {
+    throw new Error(`tier ${JSON.stringify(tier)} resolved to an empty provider or model`);
+  }
   if (!['off', 'high', 'max'].includes(effort)) throw new Error(`unknown effort "${effort}" (expected: off, high, max)`);
 
   const effectiveAllowConcurrent = Boolean(allowConcurrentCwd ?? allow_concurrent_cwd);
@@ -215,7 +227,7 @@ export async function startJob({
     maxPermission,
     env: baseEnv,
   });
-  const effectivePreset = resolveEffectivePreset({ preset, tier });
+  const effectivePreset = resolveEffectivePreset({ preset, tier, config: cfg });
 
   const workspace = resolve(cwd ?? process.cwd());
   const id = `job-${nextId++}-${Date.now().toString(36)}`;

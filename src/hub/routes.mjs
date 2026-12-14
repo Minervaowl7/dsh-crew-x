@@ -10,7 +10,13 @@ import { readMergedStatus } from '../status-shard.mjs';
 import { procAlive, killWorkerProcess, parsePid, ProcKillRefused } from '../proc-kill.mjs';
 import { probeProvider } from '../provider-probe.mjs';
 import { listProviderCatalog } from '../provider-catalog.mjs';
-import { describeBindings, formatAllowedBindings, isBindingAllowed } from '../tier-binding.mjs';
+import {
+  ConfigValidationError,
+  describeBindings,
+  describeCustomTiers,
+  formatAllowedBindings,
+  isBindingAllowed,
+} from '../tier-binding.mjs';
 import { HubRequestError } from './persistent-sessions.mjs';
 import {
   ROUTE_BASE,
@@ -320,6 +326,9 @@ export function mountHubRoutes({
         }
         return sendJson(res, 405, { ok: false, error: 'GET or POST' }, { allow: 'GET, POST' });
       } catch (err) {
+        if (err instanceof ConfigValidationError || err?.code === 'INVALID_CONFIG') {
+          return sendJson(res, 400, { ok: false, error: err?.message ?? String(err), code: 'INVALID_CONFIG' });
+        }
         return sendJson(res, 500, { ok: false, error: err?.message ?? String(err) });
       }
     },
@@ -351,10 +360,12 @@ export function mountHubRoutes({
       if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'GET only' }, { allow: 'GET' });
       try {
         const providers = await listProviderCatalog(ctx.llm);
+        const cfg = readGlobalConfig();
         return sendJson(res, 200, {
           ok: true,
           providers,
-          bindings: describeBindings(readGlobalConfig()),
+          bindings: describeBindings(cfg),
+          custom_tiers: describeCustomTiers(cfg),
         });
       } catch (err) {
         return sendJson(res, 500, { ok: false, error: err?.message ?? String(err) });

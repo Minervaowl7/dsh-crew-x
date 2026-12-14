@@ -8,9 +8,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeGlobalConfig } from '../src/config-store.mjs';
+import { startJob } from '../src/jobs.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const read = (p) => readFileSync(join(root, p), 'utf8');
@@ -81,4 +84,121 @@ test('a tier bound to a custom route carries the unverified-route caveat', () =>
   // The caveat stands until a real probe exists (#10).
   assert.ok(server.includes('route_caveat'));
   assert.ok(server.includes('prepareCall'));
+});
+
+test('hub runners and routes wire custom_tiers validation, metadata, and realm isolation', () => {
+  const routes = read('src/hub/routes.mjs');
+  const oneShot = read('src/hub/one-shot-runner.mjs');
+  const persistent = read('src/hub/persistent-runner.mjs');
+
+  assert.ok(routes.includes('ConfigValidationError'));
+  assert.ok(routes.includes('describeCustomTiers'));
+  assert.ok(oneShot.includes('isKnownTier'));
+  assert.equal(oneShot.includes('TIERS.includes'), false);
+  assert.ok(persistent.includes('isKnownTier'));
+  assert.equal(persistent.includes('TIERS.includes'), false);
+
+  // Static imports in src/jobs.mjs must remain strictly relative or node:* builtins.
+  const staticImports = [...jobs.matchAll(/^\s*import\s+(?:[^'"]*?\sfrom\s+)?['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+  for (const spec of staticImports) {
+    assert.equal(spec.startsWith('@deepseek-ai/'), false, `src/jobs.mjs must not statically import ${spec}`);
+    assert.ok(spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../'),
+      `src/jobs.mjs has non-builtin, non-relative static import: ${spec}`);
+  }
+});
+
+test('standalone startJob resolves custom_tiers from config and fails closed on unknown tier or missing route', async () => {
+  const prevHome = process.env.HOME;
+  const prevUserProfile = process.env.USERPROFILE;
+  const tempHome = mkdtempSync(join(tmpdir(), 'dsh-crew-jobs-custom-tier-'));
+  const tempCwd = mkdtempSync(join(tmpdir(), 'dsh-crew-jobs-custom-cwd-'));
+  process.env.HOME = tempHome;
+  process.env.USERPROFILE = tempHome;
+
+  const launches = [];
+  class FakeHarness {
+    constructor(opts) {
+      launches.push(opts);
+    }
+    async run() {
+      return {
+        finalResponse: 'ok',
+        events: [{ type: 'turn/end', data: { reason: { kind: 'completed' } } }],
+      };
+    }
+    async close() {}
+  }
+
+  try {
+    writeGlobalConfig({
+      custom_tiers: [
+        { id: 'local-qwen', provider: 'ollama', model: 'qwen3:32b', preset: 'coder' },
+      ],
+    });
+
+    // 1. Custom tier resolves provider, model, and preset from config.json.
+    const customJob = await startJob({
+      task: 'custom tier task',
+      tier: 'local-qwen',
+      cwd: tempCwd,
+      allowConcurrentCwd: true,
+      _deps: { DeepSeekHarness: FakeHarness, env: {}, dotEnv: {} },
+    });
+    await customJob.promise;
+    assert.equal(customJob.status, 'done');
+    assert.equal(customJob.tier, 'local-qwen');
+    assert.equal(customJob.provider, 'ollama');
+    assert.equal(customJob.model, 'qwen3:32b');
+    assert.equal(customJob.preset, 'coder');
+    assert.equal(launches[0].provider, 'ollama');
+    assert.equal(launches[0].model, 'qwen3:32b');
+
+    // 2. Explicit non-empty provider + model override still works for a known tier.
+    const explicitJob = await startJob({
+      task: 'explicit route task',
+      tier: 'local-qwen',
+      provider: 'lmstudio',
+      model: 'qwen2.5-coder',
+      cwd: tempCwd,
+      allowConcurrentCwd: true,
+      _deps: { DeepSeekHarness: FakeHarness, env: {}, dotEnv: {} },
+    });
+    await explicitJob.promise;
+    assert.equal(explicitJob.provider, 'lmstudio');
+    assert.equal(explicitJob.model, 'qwen2.5-coder');
+
+    // 3. Unknown or blank tier fails closed before launching.
+    for (const badTier of ['unconfigured-tier', '', null]) {
+      await assert.rejects(
+        () => startJob({
+          task: 'bad tier',
+          tier: badTier,
+          cwd: tempCwd,
+          allowConcurrentCwd: true,
+          _deps: { DeepSeekHarness: FakeHarness, env: {}, dotEnv: {} },
+        }),
+        /unknown tier/i,
+      );
+    }
+
+    // 4. Empty/missing route on a custom tier (if config on disk was removed) fails closed.
+    writeGlobalConfig({ custom_tiers: [] });
+    await assert.rejects(
+      () => startJob({
+        task: 'revoked custom tier',
+        tier: 'local-qwen',
+        cwd: tempCwd,
+        allowConcurrentCwd: true,
+        _deps: { DeepSeekHarness: FakeHarness, env: {}, dotEnv: {} },
+      }),
+      /unknown tier/i,
+    );
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
+    rmSync(tempHome, { recursive: true, force: true });
+    rmSync(tempCwd, { recursive: true, force: true });
+  }
 });

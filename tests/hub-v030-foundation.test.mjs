@@ -2135,3 +2135,125 @@ test('the hub guard and tier-binding agree on what is configured', async () => {
   for (const binding of allowed) assert.equal(isBindingAllowed(binding, cfg), true);
   assert.equal(isBindingAllowed({ provider: 'a', model: 'd' }, cfg), false);
 });
+
+// =========================================================================
+// 9. custom_tiers (v0.5.0 Wave 2 — routes, one-shot, batch)
+// =========================================================================
+
+test('POST /config rejects invalid custom_tiers with 400 INVALID_CONFIG without polluting disk, and GET /providers exposes custom_tiers', async () => {
+  const { route } = await buildRoutes({ onFollowup: finishingTurn('ok') });
+  const configRoute = route('/_dsh/dsh-crew/config');
+  const providersRoute = route('/_dsh/dsh-crew/providers');
+  const cfgPath = join(ISOLATED_HOME, '.config', 'dsh-crew', 'config.json');
+  const original = existsSync(cfgPath) ? readFileSync(cfgPath, 'utf8') : null;
+
+  try {
+    const validRes = await makeCaller(configRoute, {
+      path: '/_dsh/dsh-crew/config',
+      method: 'POST',
+      body: {
+        custom_tiers: [
+          { id: 'Qwen3', provider: 'ollama', model: 'qwen3:32b', preset: 'coder' },
+        ],
+      },
+    })();
+    assert.equal(validRes.status, 200, JSON.stringify(validRes.body));
+    assert.deepEqual(validRes.body.config.custom_tiers, [
+      { id: 'Qwen3', provider: 'ollama', model: 'qwen3:32b', preset: 'coder' },
+    ]);
+    const savedBefore = readFileSync(cfgPath, 'utf8');
+
+    for (const bad of [
+      'not-an-array',
+      [{ id: 'FLASH', provider: 'ollama', model: 'qwen3' }],
+      [{ id: 'bad id', provider: 'ollama', model: 'qwen3' }],
+      [{ id: 'dup', provider: 'ollama', model: 'm1' }, { id: 'DUP', provider: 'ollama', model: 'm2' }],
+      [{ id: 'empty-model', provider: 'ollama', model: '   ' }],
+      Array.from({ length: 65 }, (_, i) => ({ id: `t-${i}`, provider: 'p', model: `m-${i}`, preset: 'default' })),
+    ]) {
+      const badRes = await makeCaller(configRoute, {
+        path: '/_dsh/dsh-crew/config',
+        method: 'POST',
+        body: { custom_tiers: bad },
+      })();
+      assert.equal(badRes.status, 400, `expected 400 for ${JSON.stringify(bad).slice(0, 80)}`);
+      assert.equal(badRes.body.ok, false);
+      assert.equal(badRes.body.code, 'INVALID_CONFIG');
+      assert.equal(typeof badRes.body.error, 'string');
+      assert.equal(readFileSync(cfgPath, 'utf8'), savedBefore, 'failed POST /config must not mutate disk config');
+    }
+
+    const providersRes = await makeCaller(providersRoute, {
+      path: '/_dsh/dsh-crew/providers',
+      method: 'GET',
+    })();
+    assert.equal(providersRes.status, 200, JSON.stringify(providersRes.body));
+    assert.equal(providersRes.body.ok, true);
+    assert.ok(Array.isArray(providersRes.body.providers));
+    assert.ok(providersRes.body.bindings?.flash && providersRes.body.bindings?.pro);
+    assert.deepEqual(providersRes.body.custom_tiers, [
+      { id: 'Qwen3', provider: 'ollama', model: 'qwen3:32b', preset: 'coder', explicit_opt_in: true },
+    ]);
+  } finally {
+    if (original === null) rmSync(cfgPath, { force: true });
+    else writeFileSync(cfgPath, original);
+  }
+});
+
+test('spawnOneShot and spawnBatch accept configured custom_tiers and reject unknown tiers with 400 INVALID_TIER', async () => {
+  const customCfg = {
+    custom_tiers: [
+      { id: 'coder-local', provider: 'ollama', model: 'qwen3-coder', preset: 'coder-preset' },
+    ],
+  };
+  const fake = makeCtx({ onFollowup: finishingTurn('custom ok') });
+  const registry = makeRegistry(fake, { config: customCfg });
+
+  const oneShot = await registry.spawn({
+    task: 'run custom tier',
+    tier: 'coder-local',
+    cwd: WORKSPACE,
+    permission: 'read-only',
+  });
+  await oneShot.promise;
+  assert.equal(oneShot.status, 'done');
+  assert.equal(oneShot.tier, 'coder-local');
+  assert.equal(oneShot.provider, 'ollama');
+  assert.equal(oneShot.model, 'qwen3-coder');
+  assert.equal(oneShot.preset, 'coder-preset');
+
+  const batch = await registry.spawnBatch([
+    { task: 'b1', tier: 'coder-local', cwd: WORKSPACE, permission: 'read-only', allow_concurrent_cwd: true },
+    { task: 'b2', tier: 'flash', cwd: OTHER_WORKSPACE, permission: 'read-only' },
+  ]);
+  await Promise.all(batch.map((j) => j.promise));
+  assert.equal(batch[0].tier, 'coder-local');
+  assert.equal(batch[0].provider, 'ollama');
+  assert.equal(batch[0].model, 'qwen3-coder');
+  assert.equal(batch[0].preset, 'coder-preset');
+
+  for (const badTier of ['missing-tier', '', null]) {
+    await assert.rejects(
+      () => registry.spawn({ task: 'nope', tier: badTier, cwd: WORKSPACE, permission: 'read-only' }),
+      (err) => err?.status === 400 && err?.code === 'INVALID_TIER',
+      `spawnOneShot must reject ${JSON.stringify(badTier)} with 400 INVALID_TIER`,
+    );
+    await assert.rejects(
+      () => registry.spawnBatch([{ task: 'nope', tier: badTier, cwd: WORKSPACE, permission: 'read-only' }]),
+      (err) => err?.status === 400 && err?.code === 'INVALID_TIER',
+      `spawnBatch must reject ${JSON.stringify(badTier)} with 400 INVALID_TIER`,
+    );
+  }
+
+  // HTTP POST /jobs also returns 400 INVALID_TIER for an unknown tier.
+  const { route } = await buildRoutes({ onFollowup: finishingTurn('ok') });
+  const jobsRoute = route('/_dsh/dsh-crew/jobs');
+  const httpBad = await makeCaller(jobsRoute, {
+    path: '/_dsh/dsh-crew/jobs',
+    method: 'POST',
+    body: { task: 'unknown tier', cwd: WORKSPACE, permission: 'read-only', tier: 'not-configured' },
+  })();
+  assert.equal(httpBad.status, 400, JSON.stringify(httpBad.body));
+  assert.equal(httpBad.body.ok, false);
+  assert.equal(httpBad.body.code, 'INVALID_TIER');
+});
