@@ -1029,7 +1029,9 @@ test('dsh_swarm_worker DOES auto-start a managed web hub when allowed', { timeou
       mode: 'hub',
       hub_target: 'web',
       hub_auto_start: true,
-      hub_boot_timeout_sec: 1,
+      // Fake `dsh` exits immediately with code 3, so boot still fails fast; a 10s
+      // budget avoids racing Windows `cmd.exe` + `node.exe` shim startup latency.
+      hub_boot_timeout_sec: 10,
       hub_profile: 'web',
     }),
   });
