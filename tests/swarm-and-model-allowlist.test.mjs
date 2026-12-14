@@ -13,6 +13,8 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createSwarmDispatcher } from '../src/mcp/swarm-dispatch.mjs';
+import { getCwdLocks } from '../src/cwd-lock.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ISOLATED_HOME = mkdtempSync(join(tmpdir(), 'dsh-crew-swarm-home-'));
@@ -48,8 +50,9 @@ function writeFlashOnlyConfig(extra = {}) {
 }
 
 /** A hub double that can settle jobs, serve batch/wait, and count model routes. */
-function makeHub({ plan = [], settleDelayMs = 0 } = {}) {
+function makeHub({ plan = [], settleDelayMs = 0, providers = [] } = {}) {
   const state = {
+    pings: 0,
     spawns: [],
     batches: [],
     waits: [],
@@ -57,6 +60,7 @@ function makeHub({ plan = [], settleDelayMs = 0 } = {}) {
     jobs: new Map(),
     nextId: 0,
     plan: [...plan],
+    providers: [...providers],
     failWait: false,
   };
 
@@ -118,8 +122,11 @@ function makeHub({ plan = [], settleDelayMs = 0 } = {}) {
       return raw === '' ? {} : JSON.parse(raw);
     };
 
-    if (path === '/ping') return send(res, 200, { ok: true, service: 'dsh-crew-hub' });
-    if (path === '/providers') return send(res, 200, { ok: true, providers: [], bindings: null });
+    if (path === '/ping') {
+      state.pings += 1;
+      return send(res, 200, { ok: true, service: 'dsh-crew-hub' });
+    }
+    if (path === '/providers') return send(res, 200, { ok: true, providers: state.providers, bindings: null });
     if (path === '/jobs' && req.method === 'GET') return send(res, 200, { ok: true, jobs: [...state.jobs.values()] });
 
     if (path === '/jobs' && req.method === 'POST') {
@@ -618,4 +625,287 @@ test('issue #1: two configured models can be switched in-session and reset clean
       'codex/gpt-6.2-astra',
     ]);
   });
+});
+
+// ---------- 5. v0.5.0 Wave 2: custom_tiers MCP gate & explicit_opt_in exposure ----------
+
+test('Wave 2: unknown tier rejects INVALID_TIER in single, batch, and dsh_worker_probe with zero cwd-lock and zero hub traffic', async () => {
+  writeFlashOnlyConfig({
+    custom_tiers: [
+      { id: 'local-qwen', provider: 'ollama', model: 'qwen3:8b', preset: 'coder' },
+    ],
+  });
+  const cwdA = mkdtempSync(join(tmpdir(), 'dsh-crew-w2-single-'));
+  const cwdB = mkdtempSync(join(tmpdir(), 'dsh-crew-w2-batch-'));
+  try {
+    await withStack({}, async ({ hub, mcp }) => {
+      // Single dispatch with unknown tier
+      const single = await mcp.callTool('dsh_swarm_worker', { task: 'bad single', cwd: cwdA, tier: 'nonexistent' });
+      assert.equal(codeOf(single.payload), 'INVALID_TIER', single.text);
+      assert.equal(single.payload.requested_tier, 'nonexistent');
+      assert.deepEqual(single.payload.available_tiers, ['flash', 'pro', 'local-qwen']);
+      assert.deepEqual(single.payload.custom_tiers, [
+        { id: 'local-qwen', provider: 'ollama', model: 'qwen3:8b', preset: 'coder', explicit_opt_in: true },
+      ]);
+      assert.equal(hub.state.spawns.length, 0);
+      assert.equal(hub.state.pings, 0, 'unknown tier must fail before hub lookup/cold-start');
+
+      // Batch dispatch where item 1 is valid and item 2 has an unknown tier
+      const batch = await mcp.callTool('dsh_swarm_worker', {
+        tasks: [
+          { task: 'good item', cwd: cwdA, tier: 'flash' },
+          { task: 'bad item', cwd: cwdB, tier: 'nonexistent' },
+        ],
+      });
+      assert.equal(codeOf(batch.payload), 'INVALID_TIER', batch.text);
+      assert.equal(batch.payload.requested_tier, 'nonexistent');
+      assert.equal(hub.state.batches.length, 0);
+      assert.equal(hub.state.spawns.length, 0);
+      assert.equal(hub.state.pings, 0, 'batch unknown tier must fail before hub lookup/cold-start');
+
+      // Zero cwd-locks left behind on either cwd
+      const status = await mcp.callTool('dsh_worker_status', {});
+      const locks = Array.isArray(status.payload) ? status.payload.filter((entry) => entry?.kind === 'cwd-lock') : [];
+      assert.equal(locks.length, 0, `expected zero cwd-locks, got: ${status.text}`);
+
+      // Probe with unknown tier fails closed with isError: true and zero hub probes/pings
+      const pingsBeforeProbe = hub.state.pings;
+      const probe = await mcp.callTool('dsh_worker_probe', { tier: 'nonexistent' });
+      assert.equal(probe.isError, true, probe.text);
+      assert.equal(codeOf(probe.payload), 'INVALID_TIER', probe.text);
+      assert.equal(probe.payload.requested_tier, 'nonexistent');
+      assert.deepEqual(probe.payload.available_tiers, ['flash', 'pro', 'local-qwen']);
+      assert.deepEqual(probe.payload.custom_tiers, [
+        { id: 'local-qwen', provider: 'ollama', model: 'qwen3:8b', preset: 'coder', explicit_opt_in: true },
+      ]);
+      assert.equal(probe.payload.tool_call_verified, false);
+      assert.equal(hub.state.probes.length, 0);
+      assert.equal(hub.state.pings, pingsBeforeProbe, 'unknown tier probe must not contact hub');
+    });
+
+    // Direct Phase 0 unit check: resolveDispatchHub is never called on INVALID_TIER
+    let resolveDispatchHubCalls = 0;
+    const dispatcher = createSwarmDispatcher({
+      getSessionConfig: () => ({ enabled: true, default_tier: 'flash', default_effort: 'max', default_timeout_seconds: 60, tier_policy: 'auto' }),
+      syncSessionConfig: () => ({ enabled: true, default_tier: 'flash', default_effort: 'max', default_timeout_seconds: 60, tier_policy: 'auto' }),
+      hubRouter: {
+        hasSessionRoute: () => false,
+        resolveDispatchHub: async () => {
+          resolveDispatchHubCalls += 1;
+          throw new Error('resolveDispatchHub must not be called in Phase 0');
+        },
+        holderIsStale: async () => false,
+      },
+      sharedKeys: ['tier', 'cwd', 'allow_concurrent_cwd', 'permission', 'preset', 'effort', 'timeout_seconds', 'worker'],
+    });
+    const directInvalid = await dispatcher({
+      tasks: [
+        { task: 'first', cwd: cwdA },
+        { task: 'second', cwd: cwdB, tier: 'missing-tier' },
+      ],
+    });
+    const directPayload = JSON.parse(directInvalid.content[0].text);
+    assert.equal(directPayload.code, 'INVALID_TIER');
+    assert.equal(resolveDispatchHubCalls, 0);
+    assert.equal(getCwdLocks().length, 0);
+  } finally {
+    rmSync(cwdA, { recursive: true, force: true });
+    rmSync(cwdB, { recursive: true, force: true });
+  }
+});
+
+test('Wave 2: Decision D2 Option A tier_policy rejects unknown tier, clamps valid custom tier under flash-only/pro-only, and passes through under auto', async () => {
+  writeConfig({
+    mode: 'hub',
+    flash_provider: 'deepseek-official',
+    flash_model: 'deepseek-v4.1-flash',
+    pro_provider: 'codex',
+    pro_model: 'gpt-6.2-astra',
+    custom_tiers: [
+      { id: 'local-qwen', provider: 'ollama', model: 'qwen3:8b', preset: 'coder' },
+    ],
+  });
+  const cwd = mkdtempSync(join(tmpdir(), 'dsh-crew-w2-d2-'));
+  try {
+    await withStack({}, async ({ hub, mcp }) => {
+      // flash-only: unknown tier still rejects INVALID_TIER; valid custom tier clamps to flash
+      await mcp.callTool('dsh_worker_config', { tier_policy: 'flash-only' });
+      const badUnderFlashOnly = await mcp.callTool('dsh_swarm_worker', { task: 'bad', cwd, tier: 'bogus', wait: true });
+      assert.equal(codeOf(badUnderFlashOnly.payload), 'INVALID_TIER', badUnderFlashOnly.text);
+      assert.equal(hub.state.spawns.length, 0);
+
+      const clampedFlash = await mcp.callTool('dsh_swarm_worker', { task: 'clamp flash', cwd, tier: 'local-qwen', wait: true });
+      assert.equal(clampedFlash.payload.status, 'done', clampedFlash.text);
+      assert.equal(hub.state.spawns.length, 1);
+      assert.equal(hub.state.spawns[0].tier, 'flash');
+      assert.equal(hub.state.spawns[0].provider, 'deepseek-official');
+      assert.equal(hub.state.spawns[0].model, 'deepseek-v4.1-flash');
+
+      // pro-only: unknown tier still rejects INVALID_TIER; valid custom tier clamps to pro
+      await mcp.callTool('dsh_worker_config', { tier_policy: 'pro-only' });
+      const badUnderProOnly = await mcp.callTool('dsh_swarm_worker', { task: 'bad', cwd, tier: 'bogus', wait: true });
+      assert.equal(codeOf(badUnderProOnly.payload), 'INVALID_TIER', badUnderProOnly.text);
+      assert.equal(hub.state.spawns.length, 1);
+
+      const clampedPro = await mcp.callTool('dsh_swarm_worker', { task: 'clamp pro', cwd, tier: 'local-qwen', wait: true });
+      assert.equal(clampedPro.payload.status, 'done', clampedPro.text);
+      assert.equal(hub.state.spawns.length, 2);
+      assert.equal(hub.state.spawns[1].tier, 'pro');
+      assert.equal(hub.state.spawns[1].provider, 'codex');
+      assert.equal(hub.state.spawns[1].model, 'gpt-6.2-astra');
+
+      // auto: valid custom tier passes through with its own binding and preset
+      await mcp.callTool('dsh_worker_config', { tier_policy: 'auto' });
+      const passedCustom = await mcp.callTool('dsh_swarm_worker', { task: 'run custom', cwd, tier: 'local-qwen', wait: true });
+      assert.equal(passedCustom.payload.status, 'done', passedCustom.text);
+      assert.equal(hub.state.spawns.length, 3);
+      assert.equal(hub.state.spawns[2].tier, 'local-qwen');
+      assert.equal(hub.state.spawns[2].provider, 'ollama');
+      assert.equal(hub.state.spawns[2].model, 'qwen3:8b');
+      assert.equal(hub.state.spawns[2].preset, 'coder');
+
+      // dsh_worker_probe on a valid custom tier probes its exact binding
+      const probed = await mcp.callTool('dsh_worker_probe', { tier: 'local-qwen' });
+      assert.equal(probed.isError, false, probed.text);
+      assert.equal(probed.payload.tool_call_verified, true);
+      assert.deepEqual(hub.state.probes[0], { provider: 'ollama', model: 'qwen3:8b' });
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('Wave 2: escalate_on_failure does NOT escalate a failed custom tier to pro', async () => {
+  writeConfig({
+    mode: 'hub',
+    flash_provider: 'deepseek-official',
+    flash_model: 'deepseek-v4.1-flash',
+    pro_provider: 'codex',
+    pro_model: 'gpt-6.2-astra',
+    escalate_on_failure: true,
+    tier_policy: 'auto',
+    custom_tiers: [
+      { id: 'local-qwen', provider: 'ollama', model: 'qwen3:8b', preset: 'coder' },
+    ],
+  });
+  const cwd = mkdtempSync(join(tmpdir(), 'dsh-crew-w2-noesc-'));
+  try {
+    await withStack({
+      plan: [{ status: 'failed', stopReason: 'error', error: 'custom failed', cwd, mode: 'hub', result: 'VERDICT: FAIL\nFINDINGS:\n- custom boom' }],
+    }, async ({ hub, mcp }) => {
+      const res = await mcp.callTool('dsh_swarm_worker', { task: 'custom fail no escalate', cwd, tier: 'local-qwen', wait: true });
+      assert.equal(res.payload.status, 'failed', res.text);
+      assert.notEqual(res.payload.escalated, true);
+      assert.equal(hub.state.spawns.length, 1, 'failed custom tier must not escalate to pro');
+      assert.equal(hub.state.spawns[0].tier, 'local-qwen');
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('Wave 2: dsh_worker_config exposes custom_tiers with explicit_opt_in, notes, merged allowed_bindings, provider warnings, and rejects/ignores mutation', async () => {
+  writeConfig({
+    mode: 'hub',
+    flash_provider: 'deepseek-official',
+    flash_model: 'deepseek-v4.1-flash',
+    pro_provider: 'deepseek-official',
+    pro_model: 'deepseek-v4.1-flash',
+    custom_tiers: [
+      { id: 'local-qwen', provider: 'ollama', model: 'qwen3:8b', preset: 'coder' },
+      { id: 'dup-flash', provider: 'deepseek-official', model: 'deepseek-v4.1-flash', preset: 'fast' },
+    ],
+  });
+
+  // Hub reachable with only deepseek-official -> providers_warning mentions ollama / local-qwen
+  await withStack({ providers: [{ id: 'deepseek-official' }] }, async ({ mcp }) => {
+    const cfg = await mcp.callTool('dsh_worker_config', {});
+    assert.deepEqual(cfg.payload.custom_tiers, [
+      { id: 'local-qwen', provider: 'ollama', model: 'qwen3:8b', preset: 'coder', explicit_opt_in: true },
+      { id: 'dup-flash', provider: 'deepseek-official', model: 'deepseek-v4.1-flash', preset: 'fast', explicit_opt_in: true },
+    ]);
+    assert.ok(typeof cfg.payload.custom_tiers_note === 'string' && cfg.payload.custom_tiers_note.includes('explicit_opt_in'), cfg.text);
+    assert.deepEqual(cfg.payload.allowed_bindings, [
+      { provider: 'deepseek-official', model: 'deepseek-v4.1-flash' },
+      { provider: 'ollama', model: 'qwen3:8b' },
+    ]);
+    assert.match(cfg.payload.providers_warning, /"ollama"/);
+    assert.match(cfg.payload.providers_warning, /local-qwen/);
+    assert.ok(typeof cfg.payload.route_caveat === 'string' && cfg.payload.route_caveat.includes('dsh_worker_probe'), cfg.text);
+
+    // Attempt to inject/mutate custom_tiers via dsh_worker_config must not alter custom_tiers or allowed_bindings
+    const attempted = await mcp.callTool('dsh_worker_config', {
+      custom_tiers: [{ id: 'hacked', provider: 'evil', model: 'evil-model', preset: 'default' }],
+    });
+    assert.equal(attempted.payload.custom_tiers.some((entry) => entry.id === 'hacked'), false, attempted.text);
+    assert.equal(attempted.payload.allowed_bindings.some((b) => b.provider === 'evil'), false, attempted.text);
+
+    const reread = await mcp.callTool('dsh_worker_config', {});
+    assert.equal(reread.payload.custom_tiers.length, 2);
+    assert.equal(reread.payload.custom_tiers.some((entry) => entry.id === 'hacked'), false);
+
+    const hackedDispatch = await mcp.callTool('dsh_swarm_worker', { task: 'try hacked', tier: 'hacked' });
+    assert.equal(codeOf(hackedDispatch.payload), 'INVALID_TIER', hackedDispatch.text);
+  });
+
+  // Hub unreachable -> providers_note and route_caveat cover custom_tiers providers
+  const mcpNoHub = await startMcp(null);
+  try {
+    const cfgOffline = await mcpNoHub.callTool('dsh_worker_config', {});
+    assert.equal(cfgOffline.payload.hub_reachable, false);
+    assert.ok(typeof cfgOffline.payload.providers_note === 'string' && cfgOffline.payload.providers_note.includes('hub is not reachable'), cfgOffline.text);
+    assert.ok(typeof cfgOffline.payload.route_caveat === 'string' && cfgOffline.payload.route_caveat.includes('dsh_worker_probe'), cfgOffline.text);
+  } finally {
+    await mcpNoHub.stop();
+  }
+});
+
+test('Wave 2: issue #1 strict pair allowlist blocks cross-slot (provider, model) mixing across flash, pro, and custom_tiers', async () => {
+  writeConfig({
+    mode: 'hub',
+    flash_provider: 'deepseek-official',
+    flash_model: 'deepseek-v4.1-flash',
+    pro_provider: 'codex',
+    pro_model: 'gpt-6.2-astra',
+    custom_tiers: [
+      { id: 'local-qwen', provider: 'ollama', model: 'qwen3:8b', preset: 'coder' },
+    ],
+  });
+  const cwd = mkdtempSync(join(tmpdir(), 'dsh-crew-w2-cross-'));
+  try {
+    await withStack({}, async ({ hub, mcp }) => {
+      const crossProbeCases = [
+        { tier: 'flash', model: 'qwen3:8b' },
+        { tier: 'local-qwen', provider: 'deepseek-official' },
+        { tier: 'local-qwen', model: 'gpt-6.2-astra' },
+        { tier: 'pro', provider: 'ollama' },
+      ];
+      for (const args of crossProbeCases) {
+        const res = await mcp.callTool('dsh_worker_probe', args);
+        assert.equal(codeOf(res.payload), 'MODEL_NOT_ALLOWED', `${JSON.stringify(args)}: ${res.text}`);
+        assert.equal(res.payload.tool_call_verified, false);
+      }
+      assert.equal(hub.state.probes.length, 0);
+      assert.equal(hub.state.pings, 0);
+
+      for (const patch of [
+        { flash_provider: 'ollama', flash_model: 'deepseek-v4.1-flash' },
+        { pro_provider: 'ollama', pro_model: 'gpt-6.2-astra' },
+      ]) {
+        const res = await mcp.callTool('dsh_worker_config', patch);
+        assert.equal(codeOf(res.payload), 'MODEL_NOT_ALLOWED', `${JSON.stringify(patch)}: ${res.text}`);
+      }
+
+      // Cross-slot provider/model passed directly on a batch item via passthrough is blocked in Phase 0
+      const crossBatch = await mcp.callTool('dsh_swarm_worker', {
+        tasks: [{ task: 'cross slot', cwd, tier: 'local-qwen', provider: 'codex' }],
+      });
+      assert.equal(codeOf(crossBatch.payload), 'MODEL_NOT_ALLOWED', crossBatch.text);
+      assert.equal(hub.state.batches.length, 0);
+      assert.equal(hub.state.spawns.length, 0);
+      assert.equal(hub.state.pings, 0);
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });

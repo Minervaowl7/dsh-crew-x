@@ -16,7 +16,11 @@ import {
   TIERS,
   configuredBindings,
   describeBindings,
+  describeCustomTiers,
   isBindingAllowed,
+  isKnownTier,
+  listKnownTiers,
+  normalizeCustomTiers,
   resolveTierBinding,
 } from './tier-binding.mjs';
 import { createHubRouter } from './mcp/hub-router.mjs';
@@ -37,7 +41,7 @@ import {
 
 const server = new McpServer({ name: 'dsh-crew-x', version: '0.4.0' });
 
-const tierSchema = z.enum(['flash', 'pro']).optional().describe('Worker model tier. flash = mechanical, well-scoped work (single-file edits, lookups, formatting); pro = multi-file changes, debugging, design judgment. Omit to use the session default. Ignored when worker= is set.');
+const tierSchema = z.string().min(1).optional().describe('Worker model tier ("flash", "pro", or a configured custom tier id; custom tiers require explicit opt-in from the user). flash = mechanical, well-scoped work (single-file edits, lookups, formatting); pro = multi-file changes, debugging, design judgment. Omit to use the session default. Ignored when worker= is set.');
 const effortSchema = z.enum(['off', 'high', 'max']).optional().describe('Reasoning effort for the worker. Omit to use the session default. With worker= it only applies when passed explicitly and the profile supports it (agy maps to low/medium/high).');
 const workerSchema = z.string().optional().describe('Named CLI worker profile (e.g. "agy" or "grok"). Explicit opt-in only: set it when the user explicitly asks for that external coding CLI, never as a default. When set, dispatch bypasses tier/mode and runs the task through that CLI; the profile pins backend×model×effort. See dsh_worker_config output, worker_profiles field, for the available profiles.');
 const allowConcurrentCwdSchema = z.boolean().optional().describe('Allow this dispatch even though another running worker already holds the same cwd (workspace) lock. Default false: concurrent writers corrupt a shared repo, so the second dispatch is refused with the holder info instead of queueing. Set true only for read-only tasks (defaults permission to "read-only" and rejects non-read-only permissions).');
@@ -63,6 +67,8 @@ const sessionOverrides = Object.create(null);
  * @returns {SessionConfig}
  */
 function buildSessionConfig(base, overrides) {
+  const safeOverrides = { ...overrides };
+  delete safeOverrides.custom_tiers;
   return {
     enabled: base.enabled ?? true,
     default_tier: base.default_tier,
@@ -90,7 +96,9 @@ function buildSessionConfig(base, overrides) {
     max_steps: base.max_steps ?? null,
     max_output_tokens: base.max_output_tokens ?? null,
     inline_max_chars: base.inline_max_chars ?? 20000,
-    ...overrides,
+    ...safeOverrides,
+    // MCP sessions cannot self-authorize or override custom_tiers.
+    custom_tiers: normalizeCustomTiers(base.custom_tiers),
   };
 }
 
@@ -158,11 +166,25 @@ server.registerTool('dsh_swarm_worker', {
 server.registerTool('dsh_worker_probe', {
   title: 'Probe a configured worker model route',
   description: 'Explicitly test one provider/model pair already configured in dsh-crew-x with a small no-op tool-call request. provider/model overrides are resolved together with the selected tier and must exactly match an allowed_bindings pair; unconfigured combinations are refused before any hub request. Requires the hub. Does not start a worker or change bindings; it may consume one model request.',
-  inputSchema: { tier: z.enum(['flash', 'pro']).optional(), provider: z.string().optional(), model: z.string().optional() },
+  inputSchema: { tier: z.string().min(1).optional(), provider: z.string().optional(), model: z.string().optional() },
 }, async ({ tier, provider, model }) => {
   syncSessionConfig();
   const globalConfig = readGlobalConfig();
-  const bound = resolveTierBinding(tier ?? sessionConfig.default_tier, sessionConfig);
+  const requestedTier = tier ?? sessionConfig.default_tier;
+  if (!isKnownTier(requestedTier, globalConfig)) {
+    return {
+      ...text({
+        error: `unknown tier ${JSON.stringify(requestedTier)} (expected: ${listKnownTiers(globalConfig).join(', ')})`,
+        code: 'INVALID_TIER',
+        requested_tier: requestedTier,
+        available_tiers: listKnownTiers(globalConfig),
+        custom_tiers: describeCustomTiers(globalConfig),
+        tool_call_verified: false,
+      }),
+      isError: true,
+    };
+  }
+  const bound = resolveTierBinding(requestedTier, sessionConfig);
   const target = { provider: provider?.trim() || bound.provider, model: model?.trim() || bound.model };
   // Gate precedes any hub resolution, cold start, or network request.
   if (!isBindingAllowed(target, globalConfig)) {
@@ -215,7 +237,10 @@ server.registerTool('dsh_worker_config', {
 }, async ({ reset, ...patch }) => {
   syncSessionConfig();
   const draftOverrides = reset ? {} : { ...sessionOverrides };
-  for (const [key, value] of Object.entries(patch)) if (value !== undefined) draftOverrides[key] = value;
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === 'custom_tiers') continue;
+    if (value !== undefined) draftOverrides[key] = value;
+  }
   const globalConfig = readGlobalConfig();
   const candidateConfig = buildSessionConfig(globalConfig, draftOverrides);
   const touchesBindings = reset === true || BINDING_OVERRIDE_KEYS.some((key) => Object.hasOwn(patch, key));
@@ -239,23 +264,37 @@ server.registerTool('dsh_worker_config', {
   const activeHubUrl = reachable ? redactHubUrl(resolved.url) : null;
   const available = reachable ? (await hub.forBase(resolved.url).providers()).providers : null;
   const bindings = describeBindings(sessionConfig);
-  const custom = Object.entries(bindings).filter(([, binding]) => binding.custom).map(([tier]) => tier);
-  const unknown = available === null ? [] : custom.filter((tier) => !available.some((p) => p.id === bindings[tier].provider));
+  const customTiers = describeCustomTiers(sessionConfig);
+  const customRoutes = [
+    ...Object.entries(bindings)
+      .filter(([, binding]) => binding.custom)
+      .map(([tier, binding]) => ({ tier, provider: binding.provider })),
+    ...customTiers.map((entry) => ({ tier: entry.id, provider: entry.provider })),
+  ];
+  const unknown = available === null
+    ? []
+    : customRoutes.filter((route) => !available.some((p) => p.id === route.provider));
+  const unknownProviders = [...new Set(unknown.map((route) => JSON.stringify(route.provider)))];
+  const unknownTiers = unknown.map((route) => route.tier);
   return text({
     ...sessionConfig,
+    custom_tiers: customTiers,
+    ...(customTiers.length > 0
+      ? { custom_tiers_note: 'Default dispatches use flash/pro only; custom_tiers require an explicit user request (explicit_opt_in: true) naming the custom tier id.' }
+      : {}),
     hub_reachable: reachable,
     hub_url: activeHubUrl,
     active_hub_kind: resolved?.kind ?? null,
     bindings,
     allowed_bindings: configuredBindings(globalConfig),
     available_providers: available,
-    ...(available === null && custom.length > 0
+    ...(available === null && customRoutes.length > 0
       ? { providers_note: 'The hub is not reachable, so configured provider ids could not be checked against DSH. A route DSH does not know will fail at dispatch, not here.' }
       : {}),
     ...(unknown.length > 0
-      ? { providers_warning: `DSH has no provider route named ${unknown.map((t) => JSON.stringify(bindings[t].provider)).join(', ')} (bound to: ${unknown.join(', ')}). Configure it in DSH first, or these dispatches will fail.` }
+      ? { providers_warning: `DSH has no provider route named ${unknownProviders.join(', ')} (bound to: ${unknownTiers.join(', ')}). Configure it in DSH first, or these dispatches will fail.` }
       : {}),
-    ...(custom.length > 0
+    ...(customRoutes.length > 0
       ? { route_caveat: 'Appearing in available_providers only means an adapter is registered, NOT that it can run a worker. Measured: a route registered purely to re-route another provider fails a dispatch with "registration.adapter.prepareCall is not a function". Probe the configured route with dsh_worker_probe; a successful probe is one observation, not a permanent capability guarantee.' }
       : {}),
     worker_profiles: listProfiles(),
