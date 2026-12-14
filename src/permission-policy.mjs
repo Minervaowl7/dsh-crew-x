@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { findCustomTier } from './tier-binding.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -143,14 +144,19 @@ export function resolveWorkerPermission({
 }
 
 /**
- * Resolve the effective agent preset, preferring an explicit non-blank override.
+ * Resolve the effective agent preset:
+ * explicit preset > built-in preset_flash/preset_pro > custom tier preset > 'default'.
  *
  * @param {{ preset?: string | null, tier?: string, config?: Record<string, any> }} [options]
  */
 export function resolveEffectivePreset({ preset, tier = 'flash', config = {} } = {}) {
   if (typeof preset === 'string' && preset.trim() !== '') return preset.trim();
-  const configured = tier === 'flash' ? config?.preset_flash : config?.preset_pro;
+  const configured = tier === 'flash'
+    ? config?.preset_flash
+    : (tier === 'pro' ? config?.preset_pro : undefined);
   if (typeof configured === 'string' && configured.trim() !== '') return configured.trim();
+  const customPreset = findCustomTier(tier, config)?.preset;
+  if (typeof customPreset === 'string' && customPreset.trim() !== '') return customPreset.trim();
   return 'default';
 }
 

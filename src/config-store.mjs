@@ -12,6 +12,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { ConfigValidationError, normalizeCustomTiers, validateCustomTiers } from './tier-binding.mjs';
+
+export { ConfigValidationError };
 
 /** @typedef {import('./types.d.ts').GlobalConfig} GlobalConfig */
 
@@ -90,6 +93,8 @@ export const GLOBAL_CONFIG_DEFAULTS = {
   custom_providers: [],
   // User-added model ids per provider, merged into the panel's model list.
   extra_models: {},
+  // Opt-in custom worker tiers: [{ id, provider, model, preset }].
+  custom_tiers: [],
   // Which LLM route each worker tier dispatches to. A provider id names a
   // route the HOST already has configured (ctx.llm.listProviders()) — this
   // plugin deliberately does NOT define providers of its own, so a local
@@ -143,7 +148,9 @@ export const GLOBAL_CONFIG_DEFAULTS = {
 export function readGlobalConfig() {
   const raw = readJson(getGlobalConfigFile(), {});
   const parsed = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  return { ...GLOBAL_CONFIG_DEFAULTS, ...parsed };
+  const merged = { ...GLOBAL_CONFIG_DEFAULTS, ...parsed };
+  merged.custom_tiers = normalizeCustomTiers(merged.custom_tiers);
+  return merged;
 }
 
 /**
@@ -151,10 +158,16 @@ export function readGlobalConfig() {
  * @returns {GlobalConfig}
  */
 export function writeGlobalConfig(patch) {
+  const validatedCustomTiers = patch && Object.hasOwn(patch, 'custom_tiers') && patch.custom_tiers !== undefined
+    ? validateCustomTiers(patch.custom_tiers)
+    : undefined;
   mkdirSync(getConfigDir(), { recursive: true });
   const next = { ...readGlobalConfig() };
   for (const [k, v] of Object.entries(patch ?? {})) {
     if (v !== undefined && k in GLOBAL_CONFIG_DEFAULTS) next[k] = v;
+  }
+  if (validatedCustomTiers !== undefined) {
+    next.custom_tiers = validatedCustomTiers;
   }
   writeFileSync(getGlobalConfigFile(), JSON.stringify(next, null, 2) + '\n');
   return next;
