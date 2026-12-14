@@ -1,3 +1,4 @@
+// @ts-check
 // Server-side locale for strings that reach the user: connectivity-test
 // reports, model-list labels, error messages and the vision transcription.
 //

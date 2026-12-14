@@ -1,3 +1,4 @@
+// @ts-check
 // Advisory per-cwd concurrency lock (WPC9 guardrail 2).
 //
 // Real incident (2026-08-2x): two workers writing the same repo at once left

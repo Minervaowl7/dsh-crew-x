@@ -1,3 +1,4 @@
+// @ts-check
 // Loopback HTTP guards, body readers, query parsers, and JSON response helpers
 // for the dsh-crew hub (Hub realm).
 //
@@ -193,6 +194,9 @@ export async function readBody(req, limit = 64 * 1024) {
 /**
  * `readBody` for a route whose failures carry a status: a malformed or
  * oversized body is the caller's mistake (400), not a server fault (500).
+ *
+ * @param {any} req
+ * @param {{ limit?: number }} [options]
  */
 export async function readJsonBody(req, { limit } = {}) {
   try {

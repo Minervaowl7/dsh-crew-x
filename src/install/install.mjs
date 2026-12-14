@@ -1,3 +1,4 @@
+// @ts-check
 // One-click installers facade: re-exports host installers and config-store
 // helpers for backward compatibility. Called from the CLI entry or the DSH
 // settings page. All edits are backed up and idempotent.

@@ -1,3 +1,4 @@
+// @ts-check
 // Pure helpers for opt-in persistent DSH sessions (Hub realm).
 //
 // A persistent session is one DSH agent/session reused across several turns.
@@ -10,6 +11,9 @@
 // runtime). Access to the host goes through the injected ctx services only.
 
 import { posix, win32 } from 'node:path';
+
+/** @typedef {import('../types.d.ts').PersistentSessionRecord} PersistentSessionRecord */
+/** @typedef {import('../types.d.ts').TierBinding} TierBinding */
 
 const DEFAULT_ERROR_STATUS = 400;
 const DEFAULT_ERROR_CODE = 'BAD_REQUEST';
@@ -143,6 +147,8 @@ export function canonicalSessionCwd(value) {
  *   when the session was created (switching flash <-> pro, or editing the
  *   panel's default presets, must not invalidate a live session). Only an
  *   explicit, different preset is an error.
+ *
+ * @param {{ expectedCwd?: string | null, actualCwd?: string | null, expectedPreset?: string | null, explicitPreset?: string | null }} [options]
  */
 export function validateSessionTurnBinding({ expectedCwd, actualCwd, expectedPreset, explicitPreset } = {}) {
   const actual = canonicalSessionCwd(actualCwd);
@@ -175,6 +181,21 @@ export function validateSessionTurnBinding({ expectedCwd, actualCwd, expectedPre
  * underlying session on a temporary git worktree. `selectionRef` is the single
  * mutable {provider, model, reasoningEffort} the agent's model-selection hooks
  * read, so a later turn can switch tier without recreating the agent.
+ *
+ * @param {{
+ *   sessionId: string,
+ *   cwd: string,
+ *   preset?: string | null,
+ *   tier?: string,
+ *   model?: string | null,
+ *   provider?: string | null,
+ *   selection?: TierBinding | null,
+ *   dshSessionId?: string,
+ *   effectiveCwd?: string,
+ *   createdAt?: number,
+ *   lastActiveAt?: number,
+ * }} [options]
+ * @returns {PersistentSessionRecord}
  */
 export function createPersistentSessionRecord({
   sessionId,
@@ -188,7 +209,7 @@ export function createPersistentSessionRecord({
   effectiveCwd,
   createdAt,
   lastActiveAt,
-} = {}) {
+} = /** @type {any} */ ({})) {
   const now = Date.now();
   return {
     sessionId,

@@ -1,3 +1,4 @@
+// @ts-check
 // Grok Build CLI installer (Realm-isolated).
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,6 +23,7 @@ export function grokStatus({ home = homedir() } = {}) {
   return { installed: grokInstalled };
 }
 
+/** @param {Record<string, any>} [options] */
 export function installGrok({ home = homedir() } = {}) {
   migrateLegacyConfigDir({ home });
   const actions = [];
@@ -66,6 +68,7 @@ export function installGrok({ home = homedir() } = {}) {
   return { ok: true, actions };
 }
 
+/** @param {Record<string, any>} [options] */
 export function uninstallGrok({ home = homedir() } = {}) {
   const actions = [];
 

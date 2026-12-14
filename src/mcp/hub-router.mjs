@@ -1,3 +1,4 @@
+// @ts-check
 // Hub routing, URL pinning, draining-retry coordination, and conservative
 // cwd-lock reconciliation across all MCP hub paths.
 
@@ -15,6 +16,10 @@ import {
 } from '../cwd-lock.mjs';
 import { getJob } from '../jobs.mjs';
 import { procAlive } from '../proc-kill.mjs';
+
+/** @typedef {import('../types.d.ts').HubRouteInfo} HubRouteInfo */
+/** @typedef {import('../types.d.ts').JobView} JobView */
+/** @typedef {import('../types.d.ts').SessionConfig} SessionConfig */
 
 export const MAX_ROUTE_ENTRIES = 2000;
 
@@ -204,8 +209,8 @@ export function createHubRouter({ getConfig }) {
   }
 
   /**
-   * Run a NEW dispatch or probe against an active hub, surviving a draining
-   * hub (`503 HUB_SHUTTING_DOWN`) once by re-discovering and rebinding.
+   * @param {{ initialHub?: HubRouteInfo | null, onRebind?: (hubInfo: HubRouteInfo) => void }} options
+   * @param {(client: any, hubInfo: HubRouteInfo) => Promise<any>} fn
    */
   async function runWithDrainingRetry({ initialHub = null, onRebind } = {}, fn) {
     // The first resolveTarget() answers with the hub already picked; the

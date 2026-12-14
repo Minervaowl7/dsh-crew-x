@@ -1,3 +1,4 @@
+// @ts-check
 // Cross-platform path helpers shared by the hub, the MCP server, and the
 // smoke tests. Worker cwd values may arrive from Windows agents (drive
 // letters, backslashes, UNC) or from Claude Code / Codex sessions, so every

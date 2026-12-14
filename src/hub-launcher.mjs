@@ -1,3 +1,4 @@
+// @ts-check
 // Managed web-hub launcher: cold-starts a `dsh --profile <profile> --no-open --port 0` child
 // when no live hub is reachable, and hands back its discovered endpoint.
 //
@@ -107,7 +108,15 @@ function withLogTail(message, logFile) {
   return tail.trim() === '' ? message : `${message}\n${tail}`.trim();
 }
 
-/** Shape a healthy-hub result. `reused` says whether we spawned it. */
+/**
+ * Shape a healthy-hub result. `reused` says whether we spawned it.
+ *
+ * @param {any} entry
+ * @param {any} info
+ * @param {string} profile
+ * @param {boolean} reused
+ * @returns {{url: string, pid: number|null, kind: string, profile: string, managed: true, reused: boolean}}
+ */
 function hubResult(entry, info, profile, reused) {
   return {
     url: entry.url,
@@ -216,7 +225,9 @@ export function ensureManagedWebHub(options = {}) {
 
     let child = null;
     let logFd = null;
+    /** @type {any} */
     let spawnError = null;
+    /** @type {{ code: number | null, signal: string | null } | null} */
     let exitInfo = null;
     const onError = (err) => { spawnError = spawnError ?? err; };
     const onExit = (code, signal) => { exitInfo = exitInfo ?? { code, signal }; };

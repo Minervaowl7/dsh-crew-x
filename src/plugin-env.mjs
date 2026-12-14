@@ -1,3 +1,4 @@
+// @ts-check
 // Plugin-owned environment variables live under `DSHPLUGIN_`, never `DSH_`.
 //
 // DSH reserves the ENTIRE `DSH_` prefix for host bootstrap settings and

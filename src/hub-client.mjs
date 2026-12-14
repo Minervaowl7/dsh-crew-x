@@ -1,3 +1,4 @@
+// @ts-check
 // Client for the in-host workers-hub jobs API. When a DSH web instance with the
 // dsh-crew bundle is running, jobs run inside it (sessions visible in the
 // Web UI); otherwise the MCP server falls back to standalone runtimes.
@@ -6,6 +7,12 @@ import { GLOBAL_CONFIG_DEFAULTS, readGlobalConfig } from './config-store.mjs';
 import { pluginEnv } from './plugin-env.mjs';
 import { isPidAlive, normalizeLoopbackHubUrl, readHubDiscovery, readManagedHubDiscovery } from './hub-discovery.mjs';
 import { ensureManagedWebHub } from './hub-launcher.mjs';
+
+/** @typedef {import('./types.d.ts').GlobalConfig} GlobalConfig */
+/** @typedef {import('./types.d.ts').HubDiscoveryEntry} HubDiscoveryEntry */
+/** @typedef {import('./types.d.ts').HubRouteInfo} HubRouteInfo */
+/** @typedef {import('./types.d.ts').DispatchSpec} DispatchSpec */
+/** @typedef {import('./types.d.ts').JobView} JobView */
 
 const POSITIVE_PROBE_TTL_MS = 10_000;
 // A negative probe is only trusted for a moment. The hub can appear at any time
@@ -144,6 +151,8 @@ function isIdempotentMethod(method) {
  *   ephemeral Desktop ports connect immediately without waiting for `:3080` to
  *   timeout. Users running multiple instances who need to pin one specific hub
  *   can set a custom `hub_url` or `DSHPLUGIN_CREW_HUB`.
+ * @param {{ env?: Record<string, any>, config?: Partial<GlobalConfig> | null, discovery?: HubDiscoveryEntry | null }} [options]
+ * @returns {string[]}
  */
 export function resolveHubCandidates({ env, config, discovery } = {}) {
   const envRaw = pluginEnv('CREW_HUB', env ? { env } : undefined);
@@ -240,6 +249,15 @@ export async function withDrainingRetry(resolveTarget, fn) {
  *     hub discovery happens to name now.
  *   - `resolveHubTarget(...)`: pick a hub for `hub_target` auto/desktop/web, and
  *     cold-start a managed web hub only where the caller allows it.
+ */
+/**
+ * @param {{
+ *   readConfig?: () => any,
+ *   readDiscovery?: () => any,
+ *   readManagedDiscovery?: () => any,
+ *   env?: Record<string, any>,
+ *   fetchImpl?: (input: any, init?: any) => Promise<any>,
+ * }} [options]
  */
 export function createHubClient({
   readConfig = readGlobalConfig,
@@ -589,6 +607,8 @@ export function createHubClient({
      * `timeoutMs` is derived from the requested window plus a margin so a
      * slow-but-live hub is not mistaken for a dead one; client-side slicing is
      * the route's business now, not the caller's.
+     *
+     * @param {{ ids?: string[], mode?: string, wait?: number, coalesceMs?: number, signal?: any }} [options]
      */
     waitJobs: ({ ids, mode = 'all', wait = 0, coalesceMs = 0, signal } = {}) => {
       const params = new URLSearchParams();
@@ -710,7 +730,8 @@ export function createHubClient({
    * `allowAutoStart` is the per-call permission. Read-only / control tools pass
    * `false` so inspecting configuration can never spawn a hub.
    *
-   * @returns {Promise<{url: string, kind: string|null, managed: boolean, reused?: boolean}|null>}
+   * @param {Record<string, any>} [options]
+   * @returns {Promise<HubRouteInfo | null>}
    */
   async function resolveHubTarget(options = {}) {
     const {

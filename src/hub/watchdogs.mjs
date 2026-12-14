@@ -1,3 +1,4 @@
+// @ts-check
 // Stall watchdogs, wall-clock turn watchdogs, hard budget aborts, approval
 // fast-path handling, bounded handle teardown, and session event folding for
 // the dsh-crew hub (Hub realm).

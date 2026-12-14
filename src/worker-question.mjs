@@ -1,4 +1,10 @@
-/** Stop an unattended worker and hand its unresolved request back to its caller. */
+// @ts-check
+/** Stop an unattended worker and hand its unresolved request back to its caller.
+ *
+ * @param {any} agentCtx
+ * @param {any} jobOrGetter
+ * @param {() => void} publish
+ */
 export function installWorkerQuestionHandoff(agentCtx, jobOrGetter, publish) {
   // A persistent session outlives one turn, so the caller passes a getter that
   // resolves the currently active job; one-shot callers still pass the object.

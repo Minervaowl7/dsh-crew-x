@@ -1,3 +1,4 @@
+// @ts-check
 // CLI worker adapter: runs a named worker profile (worker-profiles.mjs) as a
 // child CLI process and folds it into the shared job registry (jobs.mjs), so
 // dsh_worker_status / dsh_worker_result / dsh_worker_cancel work unchanged.
@@ -36,6 +37,9 @@ import { resolveProfile } from './worker-profiles.mjs';
 import { registerJob, publishStatus } from './jobs.mjs';
 import { acquireCwdLock } from './cwd-lock.mjs';
 import { ORIGIN_CHAIN_ENV, ORIGIN_DEPTH_ENV } from './origin-guard.mjs';
+
+/** @typedef {import('./types.d.ts').JobRecord} JobRecord */
+/** @typedef {import('./types.d.ts').OriginInfo} OriginInfo */
 
 export const STALL_SECONDS = 120;
 export const DEFAULT_TIMEOUT_MS = 1_800_000; // matches standalone spawn default
@@ -239,6 +243,10 @@ function touchActivity(job) {
   }
 }
 
+/**
+ * @param {JobRecord} job
+ * @param {{ status: string, error?: string | null, stopReason?: string | null }} outcome
+ */
 function settle(job, { status, error, stopReason }) {
   if (job._settled) return;
   job._settled = true;
@@ -260,6 +268,19 @@ function settle(job, { status, error, stopReason }) {
   for (const w of job.waiters.splice(0)) w();
 }
 
+/**
+ * @param {{
+ *   worker: string | Record<string, any>,
+ *   task: string,
+ *   cwd?: string,
+ *   timeoutMs?: number,
+ *   source?: string,
+ *   effort?: string,
+ *   origin?: OriginInfo | null,
+ *   allowConcurrentCwd?: boolean,
+ * }} options
+ * @returns {Promise<JobRecord>}
+ */
 export async function startCliJob({ worker, task, cwd, timeoutMs = DEFAULT_TIMEOUT_MS, source = 'api', effort, origin = null, allowConcurrentCwd = false }) {
   const profile = typeof worker === 'string' ? resolveProfile(worker) : worker;
   const workspace = resolve(cwd ?? process.cwd());
@@ -275,6 +296,7 @@ export async function startCliJob({ worker, task, cwd, timeoutMs = DEFAULT_TIMEO
     releaseLock = acquireCwdLock({ cwd: workspace, jobId: id, backend: profile.backend, mode: 'cli', startedAt }).release;
   }
 
+  /** @type {JobRecord} */
   const job = {
     id,
     backend: profile.backend,

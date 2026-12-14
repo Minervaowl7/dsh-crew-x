@@ -1,3 +1,4 @@
+// @ts-check
 // Multimodal bridge: gives the (text-only) DeepSeek model eyes and a brush by
 // borrowing the vision / image-generation abilities of locally installed
 // subscription CLIs (claude -p, codex exec, agy).
@@ -64,6 +65,12 @@ function deepseekBaseUrl() {
   return base || PUBLIC_DEEPSEEK_BASE;
 }
 
+/**
+ * @param {string} cmd
+ * @param {string[]} args
+ * @param {{ timeoutMs?: number, cwd?: string }} [options]
+ * @returns {Promise<string>}
+ */
 function run(cmd, args, { timeoutMs, cwd } = {}) {
   // spawn with stdin ignored: several agent CLIs (codex in particular) behave
   // differently when handed an open interactive stdin pipe.
@@ -363,12 +370,12 @@ async function describeViaCustom(entry, imagePath, question, model) {
   // argv[] mode: no shell, so no quoting — a path with spaces or a single
   // quote reaches the CLI byte-for-byte.
   if (Array.isArray(template)) {
-    const argv = fillTemplate(template, subs, (v) => v);
+    const argv = /** @type {string[]} */ (fillTemplate(template, subs, (v) => v));
     if (!argv[0]) throw new Error(`custom provider "${entry.name ?? entry.id}" has an empty vision argv[0]`);
     return (await run(argv[0], argv.slice(1), { timeoutMs: 240_000, cwd: dirname(imagePath) })).trim();
   }
   const shell = shellRunner();
-  const cmd = fillTemplate(template, subs, shell.quote);
+  const cmd = /** @type {string} */ (fillTemplate(template, subs, shell.quote));
   return (await run(shell.command, [...shell.prefix, cmd], { timeoutMs: 240_000, cwd: dirname(imagePath) })).trim();
 }
 
@@ -382,12 +389,12 @@ async function generateViaCustom(entry, prompt, outputPath, size) {
   const subs = { prompt, output: outputPath, size: size ?? '' };
   let out;
   if (Array.isArray(template)) {
-    const argv = fillTemplate(template, subs, (v) => v);
+    const argv = /** @type {string[]} */ (fillTemplate(template, subs, (v) => v));
     if (!argv[0]) throw new Error(`custom provider "${entry.name ?? entry.id}" has an empty imagegen argv[0]`);
     out = await run(argv[0], argv.slice(1), { timeoutMs: 480_000, cwd: dirname(outputPath) });
   } else {
     const shell = shellRunner();
-    const cmd = fillTemplate(template, subs, shell.quote);
+    const cmd = /** @type {string} */ (fillTemplate(template, subs, shell.quote));
     out = await run(shell.command, [...shell.prefix, cmd], { timeoutMs: 480_000, cwd: dirname(outputPath) });
   }
   if (!existsSync(outputPath)) {
@@ -654,6 +661,8 @@ const VISION_PROVIDER_HINT = tr(
  * backend discriminator make native results and CLI results different keys,
  * so a CLI-era entry ('v2' or the CLI backend) can never be served as a
  * native answer (and vice versa).
+ *
+ * @param {{ backend: string, provider: string, model: string, imagePath: string, stat: any, question: string, custom?: any, baseUrl?: string }} params
  */
 function visionCacheKey({ backend, provider, model, imagePath, stat, question, custom, baseUrl }) {
   const parts = ['v3', backend, provider, model, imagePath, String(stat.size), String(stat.mtimeMs), question];

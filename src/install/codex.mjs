@@ -1,3 +1,4 @@
+// @ts-check
 // Codex CLI agent/prompt installer (Realm-isolated).
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,6 +11,7 @@ export function codexStatus({ home = homedir() } = {}) {
   return { installed: existsSync(join(home, '.codex', 'agents', 'ds-flash.toml')) };
 }
 
+/** @param {Record<string, any>} [options] */
 export function installCodex({ home = homedir(), scope } = {}) {
   migrateLegacyConfigDir({ home });
   const actions = [];
@@ -39,6 +41,7 @@ export function installCodex({ home = homedir(), scope } = {}) {
   return { ok: true, actions };
 }
 
+/** @param {Record<string, any>} [options] */
 export function uninstallCodex({ home = homedir() } = {}) {
   const actions = [];
   for (const f of ['ds-flash.toml', 'ds-pro.toml']) {

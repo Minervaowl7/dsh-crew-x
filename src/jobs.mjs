@@ -1,3 +1,4 @@
+// @ts-check
 // Job manager: each job runs one dsh-jsonrpc-agent runtime via the DSH SDK.
 // Progress derived from session.event notifications; status mirrored to a
 // JSON file so the Claude Code statusline (and anything else) can render it.
@@ -16,6 +17,10 @@ import {
   detectWindowsAclFailure,
   createTempWorktree,
 } from './permission-policy.mjs';
+
+/** @typedef {import('./types.d.ts').JobRecord} JobRecord */
+/** @typedef {import('./types.d.ts').JobView} JobView */
+/** @typedef {import('./types.d.ts').DispatchSpec} DispatchSpec */
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_DIR = join(homedir(), '.config', 'dsh-crew');
@@ -119,7 +124,13 @@ export function publishStatus() {
   })));
 }
 
+/**
+ * @param {JobRecord} j
+ * @param {{ withResult?: boolean }} [options]
+ * @returns {JobView}
+ */
 export function jobView(j, { withResult = false } = {}) {
+  /** @type {JobView} */
   const v = {
     id: j.id, tier: j.tier, model: j.model, provider: j.provider, effort: j.effort, status: j.status, source: j.source,
     task: clipTask(j.task), turn: j.turn, step: j.step, currentTool: j.currentTool,
@@ -164,6 +175,10 @@ export function registerJob(job) {
   return job;
 }
 
+/**
+ * @param {DispatchSpec} options
+ * @returns {Promise<JobRecord>}
+ */
 export async function startJob({
   task,
   tier = 'flash',
@@ -214,6 +229,7 @@ export async function startJob({
     releaseLock = acquireCwdLock({ cwd: workspace, jobId: id, backend: 'standalone', mode: 'standalone', startedAt }).release;
   }
 
+  /** @type {JobRecord} */
   const job = {
     id, tier, model: dispatchModel, provider: dispatchProvider, effort, task, source, cwd: workspace,
     permission: perm.permission,

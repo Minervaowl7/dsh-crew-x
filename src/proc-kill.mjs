@@ -1,3 +1,4 @@
+// @ts-check
 // WPC14: liveness probing and verified killing of ghost worker processes.
 //
 // Ghost rows on the jobs board record the pid (and process-group id) of the
@@ -64,10 +65,22 @@ export function procAlive(pid) {
 
 /** Readable refusal: code + localized message + optional facts. */
 export class ProcKillRefused extends Error {
+  /**
+   * @param {string} code
+   * @param {string} zh
+   * @param {string} en
+   * @param {Record<string, any>} [extra]
+   */
   constructor(code, zh, en, extra = {}) {
     super(tr(zh, en));
     this.name = 'ProcKillRefused';
     this.code = code;
+    /** @type {number | undefined} */
+    this.pid = undefined;
+    /** @type {number | undefined} */
+    this.pgid = undefined;
+    /** @type {string | undefined} */
+    this.command = undefined;
     Object.assign(this, extra);
   }
 }

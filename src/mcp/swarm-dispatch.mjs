@@ -1,3 +1,4 @@
+// @ts-check
 // Dispatch validation, atomic cwd-lock reservation, persistent turn orchestration,
 // single/escalation execution, and batch dispatch/wait coordination for dsh_swarm_worker.
 
@@ -29,6 +30,12 @@ import {
 } from '../tier-binding.mjs';
 import { redactHubUrl } from './hub-router.mjs';
 
+/** @typedef {import('../types.d.ts').DispatchSpec} DispatchSpec */
+/** @typedef {import('../types.d.ts').GlobalConfig} GlobalConfig */
+/** @typedef {import('../types.d.ts').HubRouteInfo} HubRouteInfo */
+/** @typedef {import('../types.d.ts').JobView} JobView */
+/** @typedef {import('../types.d.ts').SessionConfig} SessionConfig */
+
 export const MAX_POLL_SLICE_SECONDS = 60;
 
 // Resolve scripts/dsh-watch.mjs cleanly whether running unbundled from src/mcp/
@@ -54,6 +61,10 @@ export const PERSISTENT_STANDALONE_UNSUPPORTED = 'persistent sessions need the D
 // checked so persistent:false / session_id:"" can never be silently discarded.
 export const PERSISTENT_ASYNC_UNSUPPORTED = 'persistent sessions are not supported with wait:false: async fan-out always runs one-shot tasks, so a requested session would be unusable. Omit persistent/session_id, or use dsh_swarm_worker with wait:true and persistent:true for a reusable session.';
 
+/**
+ * @param {unknown} obj
+ * @returns {{ content: Array<{ type: 'text', text: string }> }}
+ */
 export function text(obj) {
   return { content: [{ type: 'text', text: typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2) }] };
 }
@@ -124,6 +135,10 @@ function dispatchDisabled() {
 
 const settledReportTimestamps = new Map();
 
+/**
+ * @param {JobView} view
+ * @param {{ inline_limit?: number, inline_max_chars?: number, full_reply?: boolean, sessionConfig?: Partial<SessionConfig> }} [options]
+ */
 export function finalizeWorkerResult(view, { inline_limit, inline_max_chars, full_reply, sessionConfig } = {}) {
   if (!view || typeof view !== 'object' || view.status === 'running' || !view.id) return view;
   const effectiveInlineMaxChars = inline_max_chars !== undefined
@@ -180,6 +195,16 @@ function buildWatchCommand(watchScript, ids, pinnedUrl) {
 /**
  * Create the `dsh_swarm_worker` dispatch handler bound to session config and
  * the MCP server's hub router.
+ *
+ * @param {{
+ *   getSessionConfig: () => SessionConfig,
+ *   syncSessionConfig: () => SessionConfig,
+ *   hubRouter: any,
+ *   sharedKeys: string[],
+ *   watchScript?: string,
+ *   allowedBindingsHelper?: (binding: any, globalConfig: GlobalConfig, extra?: Record<string, any>) => any,
+ * }} options
+ * @returns {(args: Record<string, any>) => Promise<{ content: Array<{ type: 'text', text: string }> }>}
  */
 export function createSwarmDispatcher({
   getSessionConfig,

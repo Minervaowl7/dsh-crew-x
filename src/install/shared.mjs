@@ -1,3 +1,4 @@
+// @ts-check
 // Shared Realm-isolated helpers for host installers (node:* builtins only).
 
 import { copyFileSync, existsSync } from 'node:fs';

@@ -1,3 +1,4 @@
+// @ts-check
 // Named worker-profile registry for the external-CLI dispatch backends.
 //
 // A profile = backend × model × effort. dsh_swarm_worker accepts an optional

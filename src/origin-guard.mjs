@@ -1,3 +1,4 @@
+// @ts-check
 // Origin-chain guard against recursive worker self-amplification (WPC9 guardrail 1).
 //
 // Every dispatch carries an origin chain: the ordered list of (backend, cwd)
