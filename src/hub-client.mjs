@@ -2,7 +2,7 @@
 // dsh-crew bundle is running, jobs run inside it (sessions visible in the
 // Web UI); otherwise the MCP server falls back to standalone runtimes.
 
-import { GLOBAL_CONFIG_DEFAULTS, readGlobalConfig } from './install/install.mjs';
+import { GLOBAL_CONFIG_DEFAULTS, readGlobalConfig } from './config-store.mjs';
 import { pluginEnv } from './plugin-env.mjs';
 import { isPidAlive, normalizeLoopbackHubUrl, readHubDiscovery, readManagedHubDiscovery } from './hub-discovery.mjs';
 import { ensureManagedWebHub } from './hub-launcher.mjs';

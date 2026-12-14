@@ -4,10 +4,9 @@
 // and serves the one-click installer endpoints for the settings page.
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { isAbsoluteCwd, canonicalCwd } from '../paths.mjs';
+import { readGlobalConfig, writeGlobalConfig } from '../config-store.mjs';
 import { createShardWriter, readMergedStatus } from '../status-shard.mjs';
 import { procAlive, killWorkerProcess, parsePid, ProcKillRefused } from '../proc-kill.mjs';
 import { installWorkerQuestionHandoff } from '../worker-question.mjs';
@@ -434,7 +433,6 @@ const ROUTE_BASE = '/_dsh/dsh-crew';
 // caller may override per dispatch, and the hub's own config is the fallback
 // when it does not (the same shape the preset lookup below uses).
 import { describeBindings, resolveTierBinding, TIERS } from '../tier-binding.mjs';
-const CONFIG_DIR = join(homedir(), '.config', 'dsh-crew');
 
 // ---------- job registry ----------
 
@@ -3008,61 +3006,11 @@ async function readJsonBody(req, { limit } = {}) {
 
 // ---------- plugin entry ----------
 
-/**
- * The plugin's global config, read fresh from the CURRENT home on every call.
- *
- * `readGlobalConfig()` is the authority on the config FORMAT (defaults,
- * coercion) and stays untouched — it is a CRITICAL symbol with a dozen
- * dependants. What it cannot do is notice a `homedir()` that changed after it
- * was first imported: it resolves `~/.config/dsh-crew` once, at module scope. In
- * a long-lived host that is invisible, but the same process also runs this hub
- * under `node --test` with several isolated homes, and then a stale path
- * silently reads another workspace's config — which is how a perfectly valid
- * model route starts being refused by the issue-#1 guard.
- *
- * So: take the DEFAULTS from that module (static data, no path dependency, and
- * captured once) and layer the current home's file over them, synchronously
- * (dispatch paths call `getConfig()` synchronously in a dozen places). Any read
- * problem degrades to the defaults rather than throwing inside a dispatch.
- */
-let hubConfigDefaults = null;
-
-async function primeHubConfigDefaults() {
-  try {
-    const { GLOBAL_CONFIG_DEFAULTS } = await import('../install/install.mjs');
-    if (GLOBAL_CONFIG_DEFAULTS && typeof GLOBAL_CONFIG_DEFAULTS === 'object') {
-      hubConfigDefaults = { ...GLOBAL_CONFIG_DEFAULTS };
-    }
-  } catch {
-    // No install module means no defaults: an empty object still answers every
-    // caller safely (resolveTierBinding then falls back to its own defaults).
-  }
-  if (hubConfigDefaults === null) hubConfigDefaults = {};
-  return hubConfigDefaults;
-}
-
-/** Synchronous config read against the home that is in effect RIGHT NOW. */
-function readHubConfigSync() {
-  const defaults = hubConfigDefaults ?? {};
-  try {
-    const file = join(homedir(), '.config', 'dsh-crew', 'config.json');
-    const parsed = JSON.parse(readFileSync(file, 'utf8'));
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...defaults };
-    return { ...defaults, ...parsed };
-  } catch {
-    return { ...defaults };
-  }
-}
-
 export async function apply(ctx) {
   seedLangFromHost(ctx);
-  // Config defaults come FIRST: the managed lifecycle below reads
-  // `hub_idle_shutdown_sec` out of that config, and every dispatch reads its
-  // tier binding out of it.
-  await primeHubConfigDefaults();
 
   const hub = new WorkerRegistry(ctx);
-  hub.getConfig = () => readHubConfigSync();
+  hub.getConfig = () => readGlobalConfig();
 
   const disposers = [];
   // The `inject(['webServer'])` scope owns its own route disposers. `webTeardown`
@@ -3098,7 +3046,7 @@ export async function apply(ctx) {
     profile: process.env.DSHPLUGIN_CREW_HUB_PROFILE?.trim() || 'web',
     idleShutdownSec: readManagedIdleShutdownSec(
       process.env,
-      readHubConfigSync().hub_idle_shutdown_sec ?? 300,
+      readGlobalConfig().hub_idle_shutdown_sec ?? 300,
     ),
     // What counts as "the hub is in use": a live one-shot/persistent turn, or a
     // live persistent session pool member. A parked HTTP waiter is tracked by the
@@ -3148,7 +3096,6 @@ export async function apply(ctx) {
   // model. Config is read per call so settings-page edits apply live.
   try {
     const { createMultimodalTools } = await import('../multimodal.mjs');
-    const { readGlobalConfig } = await import('../install/install.mjs');
     for (const tool of createMultimodalTools(() => readGlobalConfig())) {
       disposers.push(ctx.effect(() => ctx.tools.register(tool), `dsh-crew: ${tool.name} tool`));
     }
@@ -3160,7 +3107,6 @@ export async function apply(ctx) {
   // pre-step transcription).
   try {
     const { installVisionRoute } = await import('../vision-route.mjs');
-    const { readGlobalConfig } = await import('../install/install.mjs');
     disposers.push(installVisionRoute(ctx, () => readGlobalConfig()));
   } catch (err) {
     ctx.logger?.warn?.(`dsh-crew: vision route unavailable: ${err?.message ?? err}`);
@@ -3558,10 +3504,9 @@ export async function apply(ctx) {
       handler: async (req, res) => {
         if (!isLoopbackRequest(req)) return sendJson(res, 403, { ok: false, error: 'loopback only' });
         try {
-          const { readGlobalConfig, writeGlobalConfig } = await import(`../install/install.mjs?t=${Date.now()}`);
           if (req.method === 'GET') {
             adoptLang(new URL(req.url, 'http://localhost').searchParams.get('lang'));
-            return sendJson(res, 200, { ok: true, config: readGlobalConfig() });
+            return sendJson(res, 200, { ok: true, config: readGlobalConfig(), hubUrl: publishedHubUrl ?? null });
           }
           if (req.method === 'POST') {
             if (requireJsonContentType(res, req)) return undefined;
@@ -3603,7 +3548,6 @@ export async function apply(ctx) {
         if (!isLoopbackRequest(req)) return sendJson(res, 403, { ok: false, error: 'loopback only' });
         if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'GET only' }, { allow: 'GET' });
         try {
-          const { readGlobalConfig } = await import('../install/install.mjs');
           const providers = await listProviderCatalog(ctx.llm);
           return sendJson(res, 200, {
             ok: true,
@@ -3627,7 +3571,6 @@ export async function apply(ctx) {
           const lang = url.searchParams.get('lang');
           adoptLang(lang);
           const { listVisionModels } = await import('../multimodal.mjs');
-          const { readGlobalConfig } = await import('../install/install.mjs');
           return sendJson(res, 200, { ok: true, models: await listVisionModels(provider, force, () => readGlobalConfig(), lang) });
         } catch (err) {
           return sendJson(res, 500, { ok: false, error: err?.message ?? String(err) });

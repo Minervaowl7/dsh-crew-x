@@ -2,12 +2,10 @@
 // defaults, the settings-panel wiring for them, and four-host doc parity.
 //
 // Scope discipline: this file only READS shipped artifacts (manifests, the MCP
-// server entry, the client panel source, the globals in install.mjs, and the
+// server entry, the client panel source, GLOBAL_CONFIG_DEFAULTS, and the
 // host docs/playbooks). It imports nothing that writes and mutates no HOME:
-// src/install/install.mjs resolves ~/.config/dsh-crew at call time and runs a
-// legacy-directory `renameSync` as an import side effect, so the defaults are
-// read out of the source literal here instead. tests/live-config-sync.test.mjs
-// already imports that module for the runtime contract.
+// src/config-store.mjs resolves ~/.config/dsh-crew dynamically on call and has
+// zero import-time side effects, so GLOBAL_CONFIG_DEFAULTS is imported directly.
 //
 // What it protects:
 //   - a release where package.json / plugin.json / marketplace.json / server.mjs
@@ -27,6 +25,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GLOBAL_CONFIG_DEFAULTS } from '../src/config-store.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
@@ -57,19 +56,7 @@ const DOGMAS = [
   /must (?:always )?pass \d+\s*(?:s|seconds?)/i,
 ];
 
-/**
- * Read one key's literal out of the `GLOBAL_CONFIG_DEFAULTS` object in
- * src/install/install.mjs without importing it (see the header note).
- * Only the simple `key: <literal>,` shapes are supported — which is all this
- * whitelist contains.
- */
-function globalDefaultLiteral(key) {
-  const src = read('src', 'install', 'install.mjs');
-  const block = /export const GLOBAL_CONFIG_DEFAULTS = \{([\s\S]*?)\n\};/.exec(src);
-  assert.ok(block, 'src/install/install.mjs must declare GLOBAL_CONFIG_DEFAULTS as an object literal');
-  const line = new RegExp(`^\\s*${key}:\\s*([^,\\n]+)`, 'm').exec(block[1]);
-  return line ? line[1].trim() : undefined;
-}
+// (GLOBAL_CONFIG_DEFAULTS is imported directly from ../src/config-store.mjs.)
 
 // ---------------------------------------------------------------------------
 // 1. version alignment
@@ -140,16 +127,16 @@ test('CHANGELOG.md documents a 0.4.0 section between [Unreleased] and [0.3.1]', 
 test('GLOBAL_CONFIG_DEFAULTS carries all five hub_* keys with their documented defaults', () => {
   for (const key of HUB_CONFIG_KEYS) {
     assert.notEqual(
-      globalDefaultLiteral(key),
+      GLOBAL_CONFIG_DEFAULTS[key],
       undefined,
       `GLOBAL_CONFIG_DEFAULTS must define ${key} — writeGlobalConfig drops any key outside that whitelist`,
     );
   }
-  assert.equal(globalDefaultLiteral('hub_target'), "'auto'");
-  assert.equal(globalDefaultLiteral('hub_auto_start'), 'true');
-  assert.equal(globalDefaultLiteral('hub_idle_shutdown_sec'), '300');
-  assert.equal(globalDefaultLiteral('hub_profile'), "'web'");
-  assert.equal(globalDefaultLiteral('hub_boot_timeout_sec'), '25');
+  assert.equal(GLOBAL_CONFIG_DEFAULTS.hub_target, 'auto');
+  assert.equal(GLOBAL_CONFIG_DEFAULTS.hub_auto_start, true);
+  assert.equal(GLOBAL_CONFIG_DEFAULTS.hub_idle_shutdown_sec, 300);
+  assert.equal(GLOBAL_CONFIG_DEFAULTS.hub_profile, 'web');
+  assert.equal(GLOBAL_CONFIG_DEFAULTS.hub_boot_timeout_sec, 25);
 });
 
 test('the hub_* defaults agree with the dsh_worker_config schema bounds in src/server.mjs', () => {

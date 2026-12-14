@@ -4,6 +4,7 @@
 import {
   installClaudeCode, installCodex, installAgy, installGrok,
   uninstallClaudeCode, uninstallCodex, uninstallAgy, uninstallGrok, installHudSegment,
+  migrateLegacyConfigDir,
 } from './install.mjs';
 
 const cmd = process.argv[2];
@@ -34,6 +35,7 @@ if (!run) {
   console.error('usage: cli.mjs <claude|codex|agy|grok|all|hud|uninstall-claude|uninstall-codex|uninstall-agy|uninstall-grok> [--statusline] [--project]');
   process.exit(1);
 }
+migrateLegacyConfigDir();
 for (const p of run()) {
   const r = await p;
   for (const a of r.actions) console.log('•', a);

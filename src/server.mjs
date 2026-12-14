@@ -56,7 +56,7 @@ const inlineMaxCharsSchema = z.number().int().min(-1).optional().describe('Inlin
 // `syncSessionConfig()` re-reads global config on each dispatch and layers
 // explicit per-session overrides from `dsh_worker_config` on top, so panel
 // edits take effect immediately without restarting the host IDE.
-import { readGlobalConfig } from './install/install.mjs';
+import { readGlobalConfig } from './config-store.mjs';
 import {
   TIERS,
   configuredBindings,
