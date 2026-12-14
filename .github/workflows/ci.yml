@@ -26,8 +26,14 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Verify host docs SSOT sync
+        run: node scripts/sync-host-docs.mjs --check
+
       - name: Typecheck client
         run: pnpm exec tsc -p tsconfig.client.json --noEmit
+
+      - name: Typecheck backend checkJs
+        run: pnpm exec tsc -p tsconfig.check.json --noEmit
 
       - name: Build bundles
         run: pnpm run build

@@ -51,9 +51,15 @@ jobs:
             exit 1
           fi
 
-      # Typecheck client before building and publishing.
+      # Verify host docs SSOT sync and typecheck client + backend before building.
+      - name: Verify host docs SSOT sync
+        run: node scripts/sync-host-docs.mjs --check
+
       - name: Typecheck client
         run: pnpm exec tsc -p tsconfig.client.json --noEmit
+
+      - name: Typecheck backend checkJs
+        run: pnpm exec tsc -p tsconfig.check.json --noEmit
 
       # Rebuild the committed artifacts from the tagged sources and prove the
       # bundle still matches what is committed and starts cleanly:
