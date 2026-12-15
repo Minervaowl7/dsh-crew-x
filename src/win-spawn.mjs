@@ -138,7 +138,7 @@ export function resolveExecutable(cmd, { env = process.env, platform = process.p
 
 /** Normalize a path fragment captured from a .cmd shim (mixed \ and / separators). */
 function normalizeShimPath(p) {
-  return p.replace(/[\\/]+/g, '\\');
+  return p.replace(/[\\/]+/g, process.platform === 'win32' ? '\\' : '/');
 }
 
 /**
