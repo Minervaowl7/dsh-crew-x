@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.0] - 2026-12-14
 
+### ⚠️ DSH Host Compatibility
+
+- **Highest verified DSH host version**: `v0.2.2-rc.5` (`engines.dsh` tightened from `>=0.1.0-rc.6 <1.0.0-0` to `>=0.1.0-rc.6 <0.3.0-0` across the `0.1.x`–`0.2.x` line).
+- **DSH `v0.3.0-rc.2` (2026-12-14) not yet supported**: The `0.3.0` release line introduces React 19 and upstream Cordis/harness changes not yet adapted in `dsh-crew-x@0.5.0`.
+
 ### 🧩 Custom Tiers (`custom_tiers`) — Explicit Opt-In Named Model Routes
 
 - **Core validation, allow-list & preset resolution** (`src/tier-binding.mjs`, `src/config-store.mjs`, `src/permission-policy.mjs`, `src/types.d.ts`): added `CustomTierConfig` (`{ id, provider, model, preset }`, max `64` entries, `1..128` char IDs forbidding whitespace and control characters, rejecting reserved `flash`/`pro` and duplicate IDs case-insensitively). `writeGlobalConfig` strictly validates via `validateCustomTiers` (`ConfigValidationError`, `code: 'INVALID_CONFIG'`), while `readGlobalConfig` leniently skips invalid/duplicate entries via `normalizeCustomTiers`. Added `findCustomTier`, `isKnownTier`, `listKnownTiers`, and `describeCustomTiers` (`explicit_opt_in: true`), merged exact `(provider, model)` pairs into `configuredBindings` / `isBindingAllowed` (Issue #1 strict pair allow-list, no cross-slot mixing), and updated `resolveEffectivePreset` precedence (`explicit preset > preset_flash/preset_pro > custom_tiers[].preset > 'default'`).

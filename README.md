@@ -4,7 +4,7 @@
 
 <p align="center">
   Delegate parallel audits, builds, and multi-turn debugging from <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Antigravity</strong>, or <strong>Grok</strong><br />
-  to <a href="https://github.com/deepseek-ai/deepseek-harness"><strong>DeepSeek Harness</strong></a> workers — with persistent sessions, resilience guards, and zero context bloat.
+  to <a href="https://github.com/deepseek-ai/deepseek-harness"><strong>DeepSeek Harness</strong></a> workers — with custom named model tiers, managed headless Web Hub, zero-polling fan-out, persistent sessions, and 5 resilience guards.
 </p>
 
 <p align="center">
@@ -15,21 +15,59 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/dsh-crew-x"><img src="https://img.shields.io/npm/v/dsh-crew-x?style=flat&color=7c3aed&label=npm" alt="npm version" /></a>
   <a href="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/releases"><img src="https://img.shields.io/github/v/release/xiaobaijiadepugongyingpai-coder/dsh-crew-x?include_prereleases&style=flat&color=2563eb&label=release" alt="GitHub Release" /></a>
+  <a href="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/actions/workflows/ci.yml"><img src="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A518-1e1b4b?style=flat" alt="Node.js >= 18" /></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/DSH-0.1.0--rc.6_~_0.2.2--rc.5-0ea5e9?style=flat" alt="DSH 0.1.0-rc.6 ~ 0.2.2-rc.5 (0.3.0-rc.2 not yet supported)" /></a>
   <a href="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-059669?style=flat" alt="License: MIT" /></a>
   <a href="https://github.com/ZSeven-W/dsh-crew"><img src="https://img.shields.io/badge/Fork-ZSeven--W%2Fdsh--crew-475569?style=flat" alt="Forked from ZSeven-W/dsh-crew" /></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#whats-new-in-v050">What's New</a> &nbsp;·&nbsp;
   <a href="#meet-the-crew">Meet the Crew</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#live-control-plane--demos">Demos &amp; UI</a> &nbsp;·&nbsp;
   <a href="#core-capabilities">Capabilities</a> &nbsp;·&nbsp;
-  <a href="#control-plane-ui">Control Plane</a> &nbsp;·&nbsp;
   <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
   <a href="#production-workflows">Workflows</a> &nbsp;·&nbsp;
   <a href="#reference">MCP Reference</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.md">Changelog</a>
 </p>
+
+---
+
+## What's New in v0.5.0
+
+> [!TIP]
+> **`v0.5.0` brings Named Custom Tiers (`custom_tiers`) on top of the `v0.4.0` Managed Headless Web Hub and `v0.4.1` Strict-Typed Modular Architecture:**
+> - **Custom Named Tiers (`custom_tiers`)**: Register up to 64 explicit opt-in `{ id, provider, model, preset }` routes alongside `flash`/`pro` (e.g., `minimax-m4`, `glm-5.4`, `kimi-k3.1-pro`) with per-row live tool-call probing, Issue #1 strict pair allow-listing, Phase 0 `INVALID_TIER` fail-closed validation, and zero-restart hot reload.
+> - **Managed Headless Web Hub (`v0.4.0`)**: No need to keep DSH Desktop open 24/7 — dispatches auto-start a singleton headless `dsh --profile web --no-open --port 0` when needed and shut it down cleanly after idle timeout (`300s`), with `503 HUB_SHUTTING_DOWN` draining retries and pinned per-job/session URLs.
+> - **Engineering Guardrails (`v0.4.1`)**: Decomposed `src/hub/*`, `src/mcp/*`, `src/install/*`, and strict TypeScript `src/client/*` (`0` `any`), `// @ts-check` across all 44 backend `.mjs` modules, SSOT 12-host doc sync, and Ubuntu + Windows CI gates (`492` passing tests).
+
+---
+
+## Meet the Crew
+
+<table>
+  <tr>
+    <td width="38%" align="center" valign="middle">
+      <img src="docs/assets/mascot-emblem.jpg" alt="DSH Crew X Mascot Crest — Main Agent & Subagent A" width="100%" />
+    </td>
+    <td width="62%" valign="middle">
+      <h3>Main Agent &times; DeepSeek Whale Worker</h3>
+      <p>
+        <strong>Main Agent (The Commander)</strong> — Your primary AI coding host (<code>Claude Code</code>, <code>Codex</code>, <code>Antigravity</code>, or <code>Grok</code>). Stays focused on architecture, task decomposition, and final review without drowning in raw tool logs.
+      </p>
+      <p>
+        <strong>Subagent A (DeepSeek Worker)</strong> — Specialized <code>flash</code> / <code>pro</code> and opt-in <code>custom_tiers</code> workers running inside DeepSeek Harness. Fans out parallel read-only audits, holds multi-turn persistent sessions, boots a managed headless Web Hub on demand, degrades safely into isolated Windows Git Worktrees, and hands back a clean <code>VERDICT: PASS</code> while offloading bulky reports to <code>.dsh-reports/</code>.
+      </p>
+      <details>
+        <summary>Original Comic Poster ("Stop everything and applaud Subagent A!")</summary>
+        <p align="center"><img src="docs/assets/mascot-comic.jpg" alt="DSH Crew X Comic — Main Agent applauding Subagent A" width="85%" /></p>
+      </details>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -39,8 +77,9 @@
 
 ```bash
 dsh plugin --profile web add dsh-crew-x
-dsh web
 ```
+
+*(With `v0.4.0+` Managed Headless Web Hub enabled by default, you don't even have to leave `dsh web` running manually — dispatches cold-start it on demand and shut it down when idle. Run `dsh web` whenever you want to open the Settings Control Plane UI.)*
 
 ### 2. Connect Your AI Coding Host
 
@@ -69,37 +108,55 @@ dsh plugin --profile web add link:/path/to/dsh-crew-x
 dsh web
 ```
 
-**Standalone fallback:** When no DSH Hub is running, workers can fall back to standalone SDK execution if `DEEPSEEK_API_KEY` is configured in `~/.config/dsh-crew/.env` (see `.env.example`).
+**Managed `web` profile with WorkBuddy:** If routing to the managed `web` profile with WorkBuddy providers, ensure the provider plugin is added once to the `web` profile:
+
+```bash
+dsh plugin --profile web add dsh-connect-workbuddy
+```
+
+**Standalone fallback:** When no DSH Hub is running and `hub_auto_start` is disabled or unavailable, workers can fall back to standalone SDK execution if `DEEPSEEK_API_KEY` is configured in `~/.config/dsh-crew/.env` (see `.env.example`).
 
 </details>
 
 > [!IMPORTANT]
 > **Compatibility & Upgrade Notes:**
+> - **Supported DSH Host Versions (`0.3.0-rc.2` not yet supported):** Tested and verified up to **DSH `v0.2.2-rc.5`** (`engines.dsh`: `>=0.1.0-rc.6 <0.3.0-0`, covering the `0.1.x`–`0.2.x` line). **DSH `v0.3.0-rc.2`** (released 2026-12-14, introducing React 19 and upstream Cordis/runtime updates) is **not yet supported** in `v0.5.0` — compatibility adaptation is planned for a follow-up release.
 > - **Do not mix with upstream:** Never enable `@zseven-w/dsh-crew` and `dsh-crew-x` in the same host simultaneously (MCP tool names collide).
 > - **v0.2.2 defaults (updated in v0.3.1+):** `stall_timeout_sec` defaults to `180` and `on_approval` defaults to `'abort'` (pass `'wait'` to hold for approvals).
-> - **v0.3.0 breaking change — one dispatch tool:** `dsh_run_worker` and `dsh_spawn_worker` are merged into `dsh_swarm_worker` (`task` vs `tasks[]`, `wait: false|true`), and `dsh_worker_result` no longer takes a wait argument. **Re-run the installer** (`node src/install/cli.mjs all`, or the panel's Update button) so your host allowlists drop the two dead rules and pick up `dsh_swarm_worker`; dispatch is refused without it.
+> - **Upgrading from pre-v0.3.0:** `dsh_run_worker` and `dsh_spawn_worker` were unified into `dsh_swarm_worker` (`task` vs `tasks[]`, `wait: false|true`), and `dsh_worker_result` no longer takes a wait argument. **Re-run the installer** (`node src/install/cli.mjs all`, or the panel's Update button) so your host allowlists drop the two dead rules and pick up `dsh_swarm_worker`.
 
 ---
 
-## Meet the Crew
+## Live Control Plane & Demos
+
+`dsh-crew-x` mounts natively inside the **DSH Settings Panel** as a live configuration center, route probe deck, and multi-workspace jobs board (captured directly from `dsh web`):
 
 <table>
   <tr>
-    <td width="38%" align="center" valign="middle">
-      <img src="docs/assets/mascot-emblem.jpg" alt="DSH Crew X Mascot Crest — Main Agent & Subagent A" width="100%" />
+    <td width="50%" valign="top">
+      <img src="docs/assets/demo-custom-tiers.gif" alt="Live Demo — Custom Tiers Probe and Managed Hub Routing in dsh web" width="100%" />
+      <p align="center"><sub><strong>Custom Tiers &amp; Hub Routing Walkthrough</strong> — Browse <code>flash</code> / <code>pro</code> bindings and named <code>custom_tiers</code>, run a live tool-call route probe (<code>✓ verified</code>), and inspect orthogonal <code>hub_target</code> routing.</sub></p>
     </td>
-    <td width="62%" valign="middle">
-      <h3>Main Agent &times; DeepSeek Whale Worker</h3>
-      <p>
-        <strong>Main Agent (The Commander)</strong> — Your primary AI coding host (<code>Claude Code</code>, <code>Codex</code>, <code>Antigravity</code>, or <code>Grok</code>). Stays focused on architecture, task decomposition, and final review without drowning in raw tool logs.
-      </p>
-      <p>
-        <strong>Subagent A (DeepSeek Worker)</strong> — Specialized <code>flash</code> / <code>pro</code> workers running inside DeepSeek Harness. Fans out parallel read-only audits, holds multi-turn persistent sessions, degrades safely into isolated Windows Git Worktrees, and hands back a clean <code>VERDICT: PASS</code> while offloading bulky reports to <code>.dsh-reports/</code>.
-      </p>
-      <details>
-        <summary>Original Comic Poster ("Stop everything and applaud Subagent A!")</summary>
-        <p align="center"><img src="docs/assets/mascot-comic.jpg" alt="DSH Crew X Comic — Main Agent applauding Subagent A" width="85%" /></p>
-      </details>
+    <td width="50%" valign="top">
+      <img src="docs/assets/demo-live-dispatch.gif" alt="Live Demo — Parallel Batch Dispatch in Worker Jobs Board" width="100%" />
+      <p align="center"><sub><strong>Parallel Fan-Out in Live Jobs Board</strong> — Dispatch concurrent read-only workers (including custom tiers like <code>minimax-m4</code>) and watch live steps, token counters, and settlement status in real time.</sub></p>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="33.3%" valign="top">
+      <img src="docs/assets/hero-dispatch.png" alt="DSH Crew X Model Bindings and Custom Tiers" width="100%" />
+      <p align="center"><sub><strong>Model Bindings &amp; Custom Tiers</strong> — <code>flash</code> / <code>pro</code> + up to 64 named routes with live tool-call probe verification.</sub></p>
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/assets/hero-hub-routing.png" alt="DSH Crew X Execution Mode and Managed Hub Routing" width="100%" />
+      <p align="center"><sub><strong>Execution &amp; Hub Routing</strong> — Orthogonal <code>hub_target</code> (<code>auto</code> / <code>desktop</code> / <code>web</code>), idle shutdown, boot timeout, and live discovery URL.</sub></p>
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/assets/hero-sessions.png" alt="DSH Crew X Active Persistent Sessions and Jobs Board" width="100%" />
+      <p align="center"><sub><strong>Sessions &amp; Jobs Board</strong> — Live persistent session pool, <code>↻ session #turn</code> badges, and per-workspace job grouping.</sub></p>
     </td>
   </tr>
 </table>
@@ -108,23 +165,33 @@ dsh web
 
 ## Core Capabilities
 
-`dsh-crew-x` is a production-hardened hard fork of [**ZSeven-W/dsh-crew**](https://github.com/ZSeven-W/dsh-crew) (`0.1.0-rc.15`), built for multi-turn engineering, concurrent fan-out, and Windows desktop environments.
+`dsh-crew-x` is a production-hardened hard fork of [**ZSeven-W/dsh-crew**](https://github.com/ZSeven-W/dsh-crew) (`0.1.0-rc.15`), built for multi-turn engineering, concurrent fan-out, multi-provider routing, and Windows desktop environments.
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <strong>Opt-In Persistent Sessions</strong><br />
-      Bind a subagent 1:1 to a DSH Hub session (<code>persistent: true</code>) across turns with a monotonic <code>turnEpoch</code> watchdog, idle reaper (<code>1–1440m</code>), and explicit tombstone teardown via <code>dsh_session_close</code>.
+      <strong>Custom Named Tiers (<code>custom_tiers</code>)</strong><br />
+      Define up to 64 named <code>{ id, provider, model, preset }</code> routes with case-insensitive uniqueness, per-row tool-call probing, Issue #1 strict pair allow-listing, Phase 0 <code>INVALID_TIER</code> fail-closed checks, and zero-restart hot reload (<code>explicit_opt_in: true</code>).
     </td>
     <td width="50%" valign="top">
-      <strong>5 Orthogonal Resilience Guards</strong><br />
-      Combine <code>stall_timeout_sec</code>, <code>on_approval</code>, <code>max_steps</code>, <code>max_output_tokens</code>, and <code>inline_max_chars</code> per dispatch. Stalls and approvals fast-abort with partial state preserved instead of hanging indefinitely.
+      <strong>Managed Headless Web Hub &amp; Orthogonal Routing</strong><br />
+      Route seamlessly via <code>hub_target</code> (<code>auto</code> / <code>desktop</code> / <code>web</code>). Single-machine <code>hub-boot.lock</code> serialises cold starts, idle reaper shuts down after <code>hub_idle_shutdown_sec</code> (<code>300s</code>), and <code>503 HUB_SHUTTING_DOWN</code> triggers transparent draining retries.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Zero-Polling Background Fan-Out</strong><br />
-      Run parallel read-only workers on the same repo (<code>allow_concurrent_cwd: true</code>) while self-healing write locks protect edits. Pair with <code>scripts/dsh-watch.mjs</code> to wait silently and wake the host with one <code>&lt; 150</code>-char JSON line.
+      <strong>Unified Dispatch &amp; Zero-Polling Fan-Out</strong><br />
+      One orthogonal <code>dsh_swarm_worker</code> handles single or atomic batch dispatch (<code>task</code> vs <code>tasks[]</code>). Pair <code>wait: false</code> with <code>scripts/dsh-watch.mjs</code> consuming <code>GET /jobs/wait</code> long-polls to wake on settlement with one <code>&lt; 150</code>-char JSON line.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Opt-In Persistent Sessions</strong><br />
+      Bind a subagent 1:1 to a DSH Hub session (<code>persistent: true</code>) across turns with a monotonic <code>turnEpoch</code> watchdog, idle reaper (<code>1–1440m</code>), pinned Hub URLs, and explicit tombstone teardown via <code>dsh_session_close</code>.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>5 Orthogonal Resilience Guards</strong><br />
+      Combine <code>stall_timeout_sec</code> (<code>180s</code>), <code>on_approval</code> (<code>abort</code>), <code>max_steps</code>, <code>max_output_tokens</code>, and <code>inline_max_chars</code> per dispatch. Stalls and approvals fast-abort with partial state preserved instead of hanging indefinitely.
     </td>
     <td width="50%" valign="top">
       <strong>Indexed Char Offload</strong><br />
@@ -133,12 +200,12 @@ dsh web
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Dynamic Hub Discovery &amp; Route Probe</strong><br />
-      DSH Hub atomically broadcasts its live loopback port to <code>~/.config/dsh-crew/hub.json</code>. The MCP client hot-reconnects via CAS across DSH Desktop restarts, with live provider dropdowns and a no-op tool-call probe in the UI.
+      <strong>4-Tier Sandbox &amp; Windows Hardening</strong><br />
+      Enforce per-task least privilege (<code>read-only</code>, <code>workspace-write</code>, <code>auto</code>, <code>full-access</code>) under <code>DSH_CREW_MAX_PERMISSION</code>. On Windows <code>Win32 5</code> ACL denial (even followed by <code>approval/asked</code>), <code>auto</code> degrades cleanly into an isolated <code>%TEMP%</code> Git Worktree alongside CVE-2024-27980-safe spawning.
     </td>
     <td width="50%" valign="top">
-      <strong>4-Tier Sandbox &amp; Windows Worktree Fallback</strong><br />
-      Enforce per-task least privilege (<code>read-only</code>, <code>workspace-write</code>, <code>auto</code>, <code>full-access</code>) under <code>DSH_CREW_MAX_PERMISSION</code>. On Windows ACL denial (<code>Win32 5</code>), <code>auto</code> seamlessly degrades to an isolated <code>%TEMP%</code> Git Worktree.
+      <strong>Strict-TS Modular Guardrails &amp; Cross-OS CI</strong><br />
+      Strict TypeScript frontend (<code>0</code> <code>any</code>), 44 <code>// @ts-check</code> backend modules, SSOT template sync across all 12 host docs, and Ubuntu + Windows CI gates running <code>492</code> unit tests plus live tarball pack smoke tests.
     </td>
   </tr>
 </table>
@@ -148,41 +215,17 @@ dsh web
 
 | Capability | Upstream `ZSeven-W/dsh-crew` | Enhanced `dsh-crew-x` |
 |---|---|---|
+| **Model Tiers & Allow-List** | Fixed `flash` / `pro` only | `flash` / `pro` + up to 64 `custom_tiers`, Issue #1 exact-pair allow-list, hot reload |
+| **Hub Lifecycle & Routing** | Static Desktop loopback (`3080`) | Atomic `hub.json` + Managed Headless Web Hub (`hub-boot.lock`, idle shutdown, `503` drain retry) |
 | **Session Lifecycle** | Strictly stateless (one-shot) | Opt-in persistent sessions (`persistent: true`), 1:1 binding, idle reaper, `turnEpoch` watchdog |
-| **Hub Discovery** | Static loopback port (`3080`) | Atomic `hub.json` discovery + CAS hot reconnect across randomized Desktop ports |
-| **Model Routing** | Manual `config.json` edits | Visual provider/model catalog dropdowns, inline custom IDs, one-click tool-call route probe |
-| **Sandbox & Windows ACL** | Global mode; fails on `Win32 5` | 4-tier per-task permissions + ceiling + automatic `%TEMP%\dsh-crew-worktrees` fallback |
+| **Dispatch & Waiting** | Split tools + manual `status` polling | Unified `dsh_swarm_worker` + event-driven `/jobs/wait` & `dsh-watch.mjs` (`< 150`-char wake) |
+| **Model Routing & Probe** | Manual `config.json` edits | Visual provider/model dropdowns, custom IDs, per-row one-click tool-call route probe |
+| **Sandbox & Windows ACL** | Global mode; fails on `Win32 5` | 4-tier per-task permissions + ceiling + `%TEMP%\dsh-crew-worktrees` fallback + `win-spawn.mjs` |
 | **Output Management** | Full raw output inlined to host | Char-threshold offload (`inline_max_chars: 20000`) + 1-based `report_index` + `tail_summary` |
-| **Workspace Concurrency** | Strict single worker per CWD | Self-healing exclusive write lock + `allow_concurrent_cwd` for parallel read-only workers |
-| **Stall & Budget Guards** | Unbounded hangs on stalls/loops | `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, bounded 5s `dispose()` |
-| **Background Waiting** | Manual `dsh_worker_status` polling | Zero-dependency `scripts/dsh-watch.mjs` (`--mode all\|any`, single `< 150`-char wake line) |
+| **Workspace Concurrency** | Strict single worker per CWD | Self-healing exclusive write lock (5 leak paths closed) + `allow_concurrent_cwd` parallel reads |
+| **Stall & Budget Guards** | Unbounded hangs on stalls/loops | `stall_timeout_sec` (`180s`), `on_approval`, `max_steps`, `max_output_tokens`, bounded 5s `dispose()` |
 
 </details>
-
----
-
-## Control Plane UI
-
-`dsh-crew-x` mounts natively inside the **DSH Settings Panel** as a live configuration center and multi-workspace jobs board:
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/assets/hero-dispatch.png" alt="DSH Crew X Dispatch Policy and Model Bindings" width="100%" />
-      <p align="center"><sub><strong>Dispatch Policy &amp; Route Probe</strong> — Live <code>flash</code> / <code>pro</code> provider &amp; model bindings, presets, one-click tool-call probe, and persistent session toggle.</sub></p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/assets/hero-sessions.png" alt="DSH Crew X Active Sessions and Worker Jobs Board" width="100%" />
-      <p align="center"><sub><strong>Sessions &amp; Multi-Workspace Jobs Board</strong> — Live persistent session pool, per-workspace job grouping, <code>↻ session #turn</code> badges, and parallel read-only tracking.</sub></p>
-    </td>
-  </tr>
-</table>
-
-The runtime group carries the merged **Execution & Hub Routing** card exposing `mode`, `hub_target` (`auto` / `desktop` / `web`), `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, and a collapsed-by-default **Advanced: Pin Hub URL** disclosure (`hub_url`) — bilingual copy, inline validation (`0..86400` seconds, non-empty profile, `1..120` boot timeout) and every save serialised through the same `/config` write chain as the rest of the panel (`default_timeout_seconds` lives in **Dispatch defaults**).
-
-**Custom Tiers (`custom_tiers`)** in the Dispatch card let you define named `{ id, provider, model, preset }` routes (up to 64 entries, case-insensitive unique IDs, per-row route probe) alongside `flash` and `pro`:
-- **Explicit opt-in only:** Routine dispatches stay on `flash`/`pro` (`default_tier`, `tier_policy`, `escalate_on_failure` remain `flash`/`pro` only). Only when explicitly requested should a caller inspect `dsh_worker_config({})` -> `custom_tiers` (`explicit_opt_in: true`) and pass `tier: "<custom_id>"`.
-- **Issue #1 strict pair allow-list & zero-restart hot reload:** Configured `custom_tiers` merge into `allowed_bindings` as exact `(provider, model)` pairs (no cross-slot mixing) and reload dynamically from `~/.config/dsh-crew/config.json` without restarting the MCP server. Unknown `tier` values fail closed immediately at entry with `INVALID_TIER` before any `cwd` lock or Hub cold-start.
 
 ---
 
@@ -233,13 +276,31 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> --mode any|all --coalesce <sec> 
 
 Re-arm exactly the returned `next_watch_cmd` while `run` is non-empty. Every id is printed in full — no output path truncates a job id.
 
-### 2. Multi-Turn Persistent Debugging
+### 2. Explicit Opt-In Custom Tiers (`custom_tiers`)
+
+Keep routine work on `flash`/`pro`, and explicitly route specialized tasks to a named custom tier configured in DSH Settings:
+
+```jsonc
+// 1. Inspect available custom tiers via dsh_worker_config({})
+// -> custom_tiers: [{ id: "minimax-m4", provider: "workbuddy", model: "minimax-m4", preset: "default", explicit_opt_in: true }]
+
+// 2. Dispatch explicitly naming the custom tier (validated fail-closed at Phase 0)
+{
+  "task": "Review src/mcp/swarm-dispatch.mjs edge cases and return VERDICT",
+  "tier": "minimax-m4",
+  "effort": "high",
+  "permission": "read-only",
+  "wait": true
+}
+```
+
+### 3. Multi-Turn Persistent Debugging
 
 Available in **DSH Hub + Antigravity** (opt-in via DSH Settings or `dsh_worker_config({ persistent_sessions: true })`). Full conversation history and tool outputs stay warm across turns until explicitly torn down:
 
 ```jsonc
 // Turn 1 — dsh_swarm_worker: open persistent session & diagnose (wait defaults to true here)
-{ "task": "Diagnose intermittent timeout in src/hub/index.mjs", "tier": "pro", "persistent": true }
+{ "task": "Diagnose intermittent timeout in src/hub/persistent-runner.mjs", "tier": "pro", "persistent": true }
 // -> returns { session_id: "session-9b1c4f8a-...", turnIndex: 1 }
 
 // Turn 2 — dsh_swarm_worker: apply fix on the same session (zero repo re-read)
@@ -249,10 +310,11 @@ Available in **DSH Hub + Antigravity** (opt-in via DSH Settings or `dsh_worker_c
 { "session_id": "session-9b1c4f8a-..." }
 ```
 
-### 3. Windows Desktop Resilience
+### 4. Managed Headless Web Hub & Windows Desktop Resilience
 
-- **Zero-Config Port Hot-Reconnect:** DSH Hub updates `~/.config/dsh-crew/hub.json` atomically; MCP clients fail over via CAS with zero manual port config across DSH Desktop restarts.
-- **Automatic ACL Worktree Degradation:** When `permission: "auto"` hits Windows directory ACL denial (`SetNamedSecurityInfoW` / `Win32 5`), the Hub provisions an isolated Git Worktree under `%TEMP%\dsh-crew-worktrees\<id>` with `.degradation.json` metadata and returns `worktree_path`, `isolation: "git-worktree"`, and `degraded_from`.
+- **On-Demand Managed Hub:** With `hub_target: "auto"` and `hub_auto_start: true`, dispatches discover DSH Desktop (`hub.json`) first or boot a singleton headless `dsh --profile web --no-open --port 0` (`managed-hub.json`), then shut it down automatically after `hub_idle_shutdown_sec` (`300s`).
+- **Zero-Config Port Hot-Reconnect:** DSH Hub updates `~/.config/dsh-crew/hub.json` atomically; MCP clients fail over via CAS with zero manual port config across DSH Desktop restarts, while pinning already-started jobs and persistent sessions to their owning Hub URL.
+- **Automatic ACL Worktree Degradation:** When `permission: "auto"` hits Windows directory ACL denial (`SetNamedSecurityInfoW` / `Win32 5`), even if immediately followed by `approval/asked`, the Hub provisions an isolated Git Worktree under `%TEMP%\dsh-crew-worktrees\<id>` with `.degradation.json` metadata and returns `worktree_path`, `isolation: "git-worktree"`, and `degraded_from`.
 
 ---
 
@@ -266,7 +328,7 @@ Available in **DSH Hub + Antigravity** (opt-in via DSH Settings or `dsh_worker_c
 | `dsh_worker_status` | Live Hub / Standalone / CLI jobs & self-healing CWD locks | *(none)* |
 | `dsh_worker_result` | Instantaneous read of a settled job with `report_index` — never waits or polls | `job_id`, `inline_limit`, `inline_max_chars`, `full_reply` |
 | `dsh_worker_cancel` | Soft-cancel + bounded 5s dispose + release CWD lock | `job_id` |
-| `dsh_worker_config` | Inspect or override runtime defaults | `persistent_sessions`, `default_tier`, `default_effort`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `inline_max_chars`, `hub_target`, `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, `reset` |
+| `dsh_worker_config` | Inspect defaults & read-only `custom_tiers`, or override session settings | `persistent_sessions`, `default_tier`, `default_effort`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `inline_max_chars`, `hub_target`, `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, `reset` |
 | `dsh_worker_probe` | Zero-side-effect tool-call connectivity probe | `tier`, `provider`, `model` |
 | `dsh_session_close` | Explicitly destroy a persistent session (tombstone) | `session_id` |
 
@@ -276,6 +338,7 @@ Available in **DSH Hub + Antigravity** (opt-in via DSH Settings or `dsh_worker_c
 |---|---|---|
 | `task` / `tasks[]` | one string / one array | Mutually exclusive. Batch items may override the shared dispatch defaults. |
 | `wait` | `false` (default) / `true` | `false` returns `{ ok, jobs, job_ids, watch_cmd }`; `true` waits in ≤60 s slices and returns results. |
+| `tier` | `flash` / `pro` / `<custom_id>` | Validated fail-closed at Phase 0 (`INVALID_TIER`). Custom tiers require explicit opt-in; `tier_policy` clamps `flash-only` / `pro-only`; `escalate_on_failure` applies only to single blocking `flash` runs. |
 | `persistent` / `session_id` | single task only | Reusable hub session across turns. Always blocking; refused on `tasks[]` (`PERSISTENT_BATCH_UNSUPPORTED`) and with explicit `wait: false` (`PERSISTENT_ASYNC_UNSUPPORTED`). |
 
 ### Zero-Polling Watcher (`scripts/dsh-watch.mjs`)
@@ -284,7 +347,7 @@ Available in **DSH Hub + Antigravity** (opt-in via DSH Settings or `dsh_worker_c
 node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <sec>] [--deadline <sec>] [--poll <sec>] [--hub-url <url>]
 ```
 
-Event-driven: it consumes the hub's multi-job long-poll `GET /jobs/wait` in ≤60 s slices and wakes on settlement, falling back to per-job polling only against a hub too old to serve that route. Nothing is printed while watching; on exit, one single-line JSON with complete job ids, `settled` details (`summary`, `report_path`, `report_index`), the still-`run` list and a ready-to-run `next_watch_cmd`.
+Event-driven: consumes the hub's multi-job long-poll `GET /jobs/wait` in ≤60 s slices and wakes on settlement, falling back to per-job polling only against a hub too old to serve that route. Nothing is printed while watching; on exit, one single-line JSON with complete job ids, `settled` details (`summary`, `report_path`, `report_index`), the still-`run` list and a ready-to-run `next_watch_cmd`.
 
 `--hub-url <url>` pins the watch to one loopback hub base URL. The returned `watch_cmd` / `next_watch_cmd` already carry it when the dispatch was routed to a non-default hub, so a re-arm never drifts to another instance.
 
@@ -346,12 +409,17 @@ Exit codes: `0` settled · `1` bad arguments or unreachable Hub · `2` deadline 
 #### Local Verification Gates
 
 ```bash
+node scripts/sync-host-docs.mjs --check
 npx tsc -p tsconfig.client.json --noEmit
-npm run build
-npm test
-node scripts/verify-wpc10-client.mjs
+npx tsc -p tsconfig.check.json --noEmit
+npm run build && git diff --exit-code lib/
+npm test   # on Windows: node --test --test-isolation=none tests/*.test.mjs
 npm run smoke:cwd
+node scripts/verify-wpc9-guardrails.mjs
+node scripts/verify-wpc10-client.mjs
+node scripts/verify-wpc14-proc-endpoints.mjs
 npm run smoke:mcp
+npm run smoke:pack
 ```
 
 </details>

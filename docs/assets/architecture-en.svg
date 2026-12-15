@@ -38,7 +38,7 @@
 
   <!-- Header -->
   <text x="36" y="38" class="hdr-title">Three-Surface Orchestration Architecture</text>
-  <text x="36" y="58" class="hdr-sub">AI Hosts  →  MCP Stdio Server + Zero-Polling Watcher  →  DSH Hub Plugin  →  Settings Web UI</text>
+  <text x="36" y="58" class="hdr-sub">AI Hosts  →  MCP Stdio + Zero-Polling Watch  →  Managed Web / Desktop Hub  →  Settings Web UI</text>
 
   <!-- Column 1: Hosts -->
   <g transform="translate(36, 80)">
@@ -92,8 +92,8 @@
     
     <g transform="translate(14, 86)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="19" class="node-title">Origin &amp; Recursion Guard</text>
-      <text x="12" y="35" class="node-sub">cycle block · depth limit (3)</text>
+      <text x="12" y="19" class="node-title">dsh_swarm_worker + Gates</text>
+      <text x="12" y="35" class="node-sub">INVALID_TIER · allow-list · depth 3</text>
     </g>
     <g transform="translate(14, 138)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
@@ -112,8 +112,8 @@
     </g>
     <g transform="translate(14, 294)">
       <rect width="242" height="44" rx="8" fill="#132044" stroke="#60a5fa" />
-      <text x="12" y="19" class="node-title" fill="#93c5fd">Hub Discovery + Watcher</text>
-      <text x="12" y="35" class="node-sub">hub.json CAS · dsh-watch.mjs</text>
+      <text x="12" y="19" class="node-title" fill="#93c5fd">Hub Router + dsh-watch</text>
+      <text x="12" y="35" class="node-sub">pinned URL · /jobs/wait · 503 retry</text>
     </g>
   </g>
 
@@ -131,17 +131,17 @@
     <rect x="14" y="14" width="112" height="20" rx="5" fill="#064e3b" />
     <text x="22" y="28" class="col-tag" fill="#6ee7b7">03 · DSH HUB</text>
     <text x="14" y="54" class="col-title">Host Runtime Plugin</text>
-    <text x="14" y="70" class="col-path">src/hub/index.mjs · isolated</text>
+    <text x="14" y="70" class="col-path">src/hub/* · modular &amp; isolated</text>
     
     <g transform="translate(14, 86)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="19" class="node-title">Loopback HTTP API</text>
-      <text x="12" y="35" class="node-sub">/_dsh/dsh-crew/* · strict 415</text>
+      <text x="12" y="19" class="node-title">Managed Web Hub + HTTP API</text>
+      <text x="12" y="35" class="node-sub">idle shutdown · 503 · strict 415</text>
     </g>
     <g transform="translate(14, 138)">
       <rect width="242" height="44" rx="8" fill="#0c2620" stroke="#34d399" />
       <text x="12" y="19" class="node-title" fill="#6ee7b7">5 Orthogonal Guards</text>
-      <text x="12" y="35" class="node-sub">stall · approval · steps · tokens</text>
+      <text x="12" y="35" class="node-sub">stall 180s · approval · steps · tokens</text>
     </g>
     <g transform="translate(14, 190)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
@@ -150,13 +150,13 @@
     </g>
     <g transform="translate(14, 242)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="19" class="node-title">Windows ACL Worktree</text>
-      <text x="12" y="35" class="node-sub">%TEMP% fallback + sidecar</text>
+      <text x="12" y="19" class="node-title">Windows Worktree + Spawn</text>
+      <text x="12" y="35" class="node-sub">%TEMP% ACL · win-spawn.mjs</text>
     </g>
     <g transform="translate(14, 294)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="19" class="node-title">Provider Catalog &amp; Probe</text>
-      <text x="12" y="35" class="node-sub">ctx.llm + no-op tool-call test</text>
+      <text x="12" y="19" class="node-title">Catalog, Custom Tiers &amp; Probe</text>
+      <text x="12" y="35" class="node-sub">ctx.llm · 64 routes · noop test</text>
     </g>
   </g>
 
@@ -178,17 +178,17 @@
     <g transform="translate(14, 86)">
       <rect width="156" height="54" rx="8" fill="#181c33" stroke="#2b2945" />
       <text x="12" y="22" class="node-title">Host Installer</text>
-      <text x="12" y="39" class="node-sub">1-click + Agy rules</text>
+      <text x="12" y="39" class="node-sub">4 hosts + Agy rules</text>
     </g>
     <g transform="translate(14, 150)">
       <rect width="156" height="54" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="22" class="node-title">Tier Model Picker</text>
-      <text x="12" y="39" class="node-sub">flash / pro + Probe</text>
+      <text x="12" y="22" class="node-title">Tiers &amp; Custom Routes</text>
+      <text x="12" y="39" class="node-sub">flash/pro + custom_tiers</text>
     </g>
     <g transform="translate(14, 214)">
       <rect width="156" height="54" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="22" class="node-title">Session Pool UI</text>
-      <text x="12" y="39" class="node-sub">worktree + Close</text>
+      <text x="12" y="22" class="node-title">Hub Routing &amp; Pool</text>
+      <text x="12" y="39" class="node-sub">auto/desktop/web · Close</text>
     </g>
     <g transform="translate(14, 278)">
       <rect width="156" height="54" rx="8" fill="#181c33" stroke="#2b2945" />

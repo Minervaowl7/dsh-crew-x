@@ -38,7 +38,7 @@
 
   <!-- Header -->
   <text x="36" y="38" class="hdr-title">三端协同编排架构</text>
-  <text x="36" y="58" class="hdr-sub">AI 编码宿主  →  MCP Stdio 服务与零轮询监听  →  DSH Hub 插件  →  可视化控制面板</text>
+  <text x="36" y="58" class="hdr-sub">AI 编码宿主  →  MCP Stdio + 零轮询监听  →  托管 Web / Desktop Hub  →  可视化控制面板</text>
 
   <!-- Column 1: Hosts -->
   <g transform="translate(36, 80)">
@@ -92,8 +92,8 @@
     
     <g transform="translate(14, 86)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="19" class="node-title">调用链与环路守卫</text>
-      <text x="12" y="35" class="node-sub">环路拦截 · 嵌套深度上限 (3)</text>
+      <text x="12" y="19" class="node-title">统一派发与前置守卫</text>
+      <text x="12" y="35" class="node-sub">INVALID_TIER · 白名单 · 深度 3</text>
     </g>
     <g transform="translate(14, 138)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
@@ -112,8 +112,8 @@
     </g>
     <g transform="translate(14, 294)">
       <rect width="242" height="44" rx="8" fill="#132044" stroke="#60a5fa" />
-      <text x="12" y="19" class="node-title" fill="#93c5fd">动态发现 + 零轮询监听</text>
-      <text x="12" y="35" class="node-sub">hub.json 热切 · dsh-watch.mjs</text>
+      <text x="12" y="19" class="node-title" fill="#93c5fd">Hub 路由 + 零轮询监听</text>
+      <text x="12" y="35" class="node-sub">路由钉死 · /jobs/wait · 503 重试</text>
     </g>
   </g>
 
@@ -131,17 +131,17 @@
     <rect x="14" y="14" width="112" height="20" rx="5" fill="#064e3b" />
     <text x="22" y="28" class="col-tag" fill="#6ee7b7">03 · DSH HUB</text>
     <text x="14" y="54" class="col-title">宿主运行时插件</text>
-    <text x="14" y="70" class="col-path">src/hub/index.mjs · 领域隔离</text>
+    <text x="14" y="70" class="col-path">src/hub/* · 模块化领域隔离</text>
     
     <g transform="translate(14, 86)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="19" class="node-title">回环 HTTP 接口</text>
-      <text x="12" y="35" class="node-sub">/_dsh/dsh-crew/* · 严格 415</text>
+      <text x="12" y="19" class="node-title">托管 Web Hub + 回环接口</text>
+      <text x="12" y="35" class="node-sub">空闲自退 · 503 守卫 · 严格 415</text>
     </g>
     <g transform="translate(14, 138)">
       <rect width="242" height="44" rx="8" fill="#0c2620" stroke="#34d399" />
       <text x="12" y="19" class="node-title" fill="#6ee7b7">5 组正交弹性守卫</text>
-      <text x="12" y="35" class="node-sub">停滞 · 审批快断 · 步数 · Token</text>
+      <text x="12" y="35" class="node-sub">停滞 180s · 审批快断 · 步数 · Token</text>
     </g>
     <g transform="translate(14, 190)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
@@ -150,13 +150,13 @@
     </g>
     <g transform="translate(14, 242)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="19" class="node-title">Windows Worktree 降级</text>
-      <text x="12" y="35" class="node-sub">%TEMP% 隔离 + .degradation</text>
+      <text x="12" y="19" class="node-title">Windows 降级 + 安全启动</text>
+      <text x="12" y="35" class="node-sub">%TEMP% ACL · win-spawn.mjs</text>
     </g>
     <g transform="translate(14, 294)">
       <rect width="242" height="44" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="19" class="node-title">模型目录与连通性探针</text>
-      <text x="12" y="35" class="node-sub">ctx.llm + 无副作用 tool-call</text>
+      <text x="12" y="19" class="node-title">模型目录、自定义档位与探针</text>
+      <text x="12" y="35" class="node-sub">ctx.llm · 64 档位 · noop 探测</text>
     </g>
   </g>
 
@@ -182,13 +182,13 @@
     </g>
     <g transform="translate(14, 150)">
       <rect width="156" height="54" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="22" class="node-title">可视化模型绑定</text>
-      <text x="12" y="39" class="node-sub">flash / pro + 探针</text>
+      <text x="12" y="22" class="node-title">档位与自定义路由</text>
+      <text x="12" y="39" class="node-sub">flash/pro + custom_tiers</text>
     </g>
     <g transform="translate(14, 214)">
       <rect width="156" height="54" rx="8" fill="#181c33" stroke="#2b2945" />
-      <text x="12" y="22" class="node-title">持久会话管理</text>
-      <text x="12" y="39" class="node-sub">Worktree 标记 + 关闭</text>
+      <text x="12" y="22" class="node-title">Hub 路由与会话池</text>
+      <text x="12" y="39" class="node-sub">auto/desktop/web · 关闭</text>
     </g>
     <g transform="translate(14, 278)">
       <rect width="156" height="54" rx="8" fill="#181c33" stroke="#2b2945" />

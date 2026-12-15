@@ -4,7 +4,7 @@
   "type": "module",
   "main": "./src/hub/index.mjs",
   "icon": "./docs/assets/icon-180.png",
-  "description": "Production-grade DeepSeek Harness (DSH) worker orchestrator: persistent sessions, stall & approval resilience guards, 5 orthogonal primitives, zero-polling watcher, per-task permissions, Windows worktree isolation, and indexed report offload",
+  "description": "Production-grade DeepSeek Harness (DSH) worker orchestrator: custom named model tiers, managed headless Web Hub & orthogonal routing, persistent sessions, 5 resilience guards, zero-polling watcher, per-task permissions, Windows worktree isolation, and indexed report offload",
   "author": "xiaobaijiadepugongyingpai-coder <xiaobaijiadepugongyingpai@gmail.com>",
   "homepage": "https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x#readme",
   "bugs": {
@@ -12,7 +12,7 @@
   },
   "engines": {
     "node": ">=18.0.0",
-    "dsh": ">=0.1.0-rc.6 <1.0.0-0"
+    "dsh": ">=0.1.0-rc.6 <0.3.0-0"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -29,8 +29,8 @@
     "catalog": {
       "category": "workflow",
       "summary": {
-        "en": "DSH worker orchestrator for Claude Code, Codex, Antigravity & Grok: persistent sessions, stall/approval guards, zero-polling watcher, 4-tier permissions, Windows worktrees & indexed char offload.",
-        "zh": "面向 Claude Code / Codex / Antigravity / Grok 的 DSH 编排器：支持持久会话、停滞与审批快断、零轮询监听、4 档权限、Windows Worktree 降级及按字符索引落档。"
+        "en": "DSH worker orchestrator for Claude Code, Codex, Antigravity & Grok: custom tiers, managed headless Web Hub, persistent sessions, 5 resilience guards, zero-polling watcher, 4-tier permissions, Windows worktrees & indexed offload.",
+        "zh": "面向 Claude Code / Codex / Antigravity / Grok 的 DSH 编排器：支持自定义模型档位、托管无头 Web Hub 与正交路由、持久会话、5 组弹性守卫、零轮询监听、4 档权限、Windows Worktree 降级及按字符索引落档。"
       },
       "capabilities": [
         "agents",
@@ -154,6 +154,7 @@
     "agy",
     "grok",
     "statusline",
+    "templates",
     "cordis.patch.yml",
     "worker.cordis.yml",
     ".claude-plugin",
@@ -165,6 +166,8 @@
     "!docs/assets/hero-banner.jpg",
     "!docs/assets/mascot-comic.jpg",
     "!docs/assets/mascot-emblem.jpg",
+    "!docs/assets/hero-hub-routing.png",
+    "!docs/assets/demo-*.gif",
     "screenshots.json",
     "LICENSE"
   ],
