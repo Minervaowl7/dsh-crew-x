@@ -48,11 +48,13 @@ export function JobsBoard({
     const info = statusInfoOf(job, copy);
     const pb = procBadgeOf(job, procProbe[job.id]);
     const sessionTag = sessionTagOf(job);
+    const tierText = `${job.tier ?? ''}/${job.effort ?? ''}`;
+    const tierTitle = job.profile ? `${tierText} · profile: ${job.profile} · backend: ${job.backend}` : tierText;
     return (
       <tr key={job.id} style={job.status === 'orphaned' ? { background: 'rgba(240,136,62,0.05)' } : undefined}>
         <td style={{ ...S.tight, ...S.mono }} title={job.origin ? `${job.id} · ${job.origin}` : job.id}>{String(job.id).replace(/-[a-z0-9]+$/, '')}</td>
         <td style={S.tight}><span style={S.chip(job.source === 'claude-code' || job.source === 'codex')}>{sourceLabel(job.source)}</span></td>
-        <td style={S.tight} title={job.profile ? `profile: ${job.profile} · backend: ${job.backend}` : undefined}>{job.tier}/{job.effort}</td>
+        <td style={{ ...S.tight, maxWidth: 72, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tierTitle}>{tierText}</td>
         <td style={{ ...S.tight, minWidth: 82 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}
             title={job.currentTool ? `${info.title} · ${job.currentTool}` : info.title}>

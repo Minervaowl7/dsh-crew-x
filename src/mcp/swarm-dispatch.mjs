@@ -24,8 +24,11 @@ import {
 import { readGlobalConfig } from '../config-store.mjs';
 import {
   configuredBindings,
+  describeCustomTiers,
   formatAllowedBindings,
   isBindingAllowed,
+  isKnownTier,
+  listKnownTiers,
   resolveTierBinding,
 } from '../tier-binding.mjs';
 import { redactHubUrl } from './hub-router.mjs';
@@ -279,8 +282,82 @@ export function createSwarmDispatcher({
     const globalConfig = readGlobalConfig();
     sessionConfig = syncSessionConfig();
     const rawItems = batch ? args.tasks : [{ ...args, tasks: undefined, wait: undefined, persistent: undefined, session_id: undefined }];
-    const needsDshMode = rawItems.some((item) => !hasWorker(item.worker !== undefined ? item.worker : args.worker));
 
+    // Phase 0: pure in-memory validation for the whole batch BEFORE any hub
+    // resolution/cold-start or cwd-lock reservation.
+    const validatedItems = [];
+    for (let index = 0; index < rawItems.length; index += 1) {
+      const source = rawItems[index];
+      if (batch && hasPersistentFields(source)) {
+        return codedRefusal('persistent and session_id are not supported on task items', 'PERSISTENT_BATCH_UNSUPPORTED');
+      }
+      const merged = Object.fromEntries(sharedKeys
+        .filter((key) => (source[key] !== undefined || args[key] !== undefined))
+        .map((key) => [key, source[key] !== undefined ? source[key] : args[key]]));
+      const task = source.task ?? args.task;
+      if (typeof task !== 'string' || task.trim() === '') {
+        return codedRefusal('every task item requires a non-empty task string', 'INVALID_SWARM_ARGS');
+      }
+      const workDir = resolveWorkerCwd(merged.cwd);
+      const allowConcurrent = !!merged.allow_concurrent_cwd;
+      const effort = merged.effort ?? sessionConfig.default_effort;
+      const timeout = merged.timeout_seconds ?? sessionConfig.default_timeout_seconds;
+      const worker = hasWorker(merged.worker) ? merged.worker.trim() : undefined;
+      let profile = null;
+      let perm = null;
+      let tier = null;
+      let binding = null;
+      let taskWithContract;
+      if (worker) {
+        profile = resolveProfile(worker);
+        taskWithContract = prepareCliDispatch({ worker, task, permission: merged.permission, allowConcurrentCwd: allowConcurrent });
+      } else {
+        const rawTier = merged.tier;
+        if (rawTier !== undefined && !isKnownTier(rawTier, globalConfig)) {
+          return codedRefusal(
+            `unknown tier ${JSON.stringify(rawTier)} (expected: ${listKnownTiers(globalConfig).join(', ')})`,
+            'INVALID_TIER',
+            {
+              requested_tier: rawTier,
+              available_tiers: listKnownTiers(globalConfig),
+              custom_tiers: describeCustomTiers(globalConfig),
+            },
+          );
+        }
+        tier = applyTierPolicy(rawTier, sessionConfig);
+        if (!isKnownTier(tier, globalConfig)) {
+          return codedRefusal(
+            `unknown tier ${JSON.stringify(tier)} (expected: ${listKnownTiers(globalConfig).join(', ')})`,
+            'INVALID_TIER',
+            {
+              requested_tier: tier,
+              available_tiers: listKnownTiers(globalConfig),
+              custom_tiers: describeCustomTiers(globalConfig),
+            },
+          );
+        }
+        const rawProvider = source.provider !== undefined ? source.provider : args.provider;
+        const rawModel = source.model !== undefined ? source.model : args.model;
+        const bound = bindingForTier(tier, sessionConfig);
+        binding = {
+          provider: rawProvider !== undefined ? (typeof rawProvider === 'string' ? rawProvider.trim() : '') : bound.provider,
+          model: rawModel !== undefined ? (typeof rawModel === 'string' ? rawModel.trim() : '') : bound.model,
+        };
+        if (!isBindingAllowed(binding, globalConfig)) {
+          return text(bindingRefusal(binding, globalConfig, { tier }));
+        }
+        perm = resolveWorkerPermission({ permission: merged.permission, allowConcurrentCwd: allowConcurrent });
+        taskWithContract = appendSummaryContract(task, { permission: perm.permission });
+      }
+      const effectivePreset = worker ? null : presetForTier(tier, merged.preset, sessionConfig);
+      const presetExplicit = typeof merged.preset === 'string' && merged.preset.trim() !== '' ? merged.preset.trim() : null;
+      validatedItems.push({
+        index, task, taskWithContract, workDir, allowConcurrent, effort, timeout,
+        worker, profile, perm, tier, binding, effectivePreset, presetExplicit, merged,
+      });
+    }
+
+    const needsDshMode = validatedItems.some((item) => !item.worker);
     const sessionPinned = persistentMode && sessionId !== null && hubRouter.hasSessionRoute(sessionId);
     let activeHub = null;
     let dispatchMode = 'cli';
@@ -308,64 +385,21 @@ export function createSwarmDispatcher({
     const prepared = [];
     const acquiredLocks = [];
     try {
-      for (let index = 0; index < rawItems.length; index += 1) {
-        const source = rawItems[index];
-        if (batch && hasPersistentFields(source)) {
-          throw Object.assign(new Error('persistent batch'), {
-            response: codedRefusal('persistent and session_id are not supported on task items', 'PERSISTENT_BATCH_UNSUPPORTED'),
-          });
-        }
-        const merged = Object.fromEntries(sharedKeys
-          .filter((key) => (source[key] !== undefined || args[key] !== undefined))
-          .map((key) => [key, source[key] !== undefined ? source[key] : args[key]]));
-        const task = source.task ?? args.task;
-        if (typeof task !== 'string' || task.trim() === '') {
-          throw Object.assign(new Error('every task item requires a non-empty task string'), {
-            response: codedRefusal('every task item requires a non-empty task string', 'INVALID_SWARM_ARGS'),
-          });
-        }
-        const workDir = resolveWorkerCwd(merged.cwd);
-        const allowConcurrent = !!merged.allow_concurrent_cwd;
-        const effort = merged.effort ?? sessionConfig.default_effort;
-        const timeout = merged.timeout_seconds ?? sessionConfig.default_timeout_seconds;
-        const worker = hasWorker(merged.worker) ? merged.worker.trim() : undefined;
-        let profile = null;
-        let perm = null;
-        let tier = null;
-        let binding = null;
-        let taskWithContract;
-        let backend;
-        let mode;
-        if (worker) {
-          profile = resolveProfile(worker);
-          taskWithContract = prepareCliDispatch({ worker, task, permission: merged.permission, allowConcurrentCwd: allowConcurrent });
-          backend = profile.backend;
-          mode = 'cli';
-        } else {
-          tier = applyTierPolicy(merged.tier, sessionConfig);
-          perm = resolveWorkerPermission({ permission: merged.permission, allowConcurrentCwd: allowConcurrent });
-          taskWithContract = appendSummaryContract(task, { permission: perm.permission });
-          binding = bindingForTier(tier, sessionConfig);
-          if (!isBindingAllowed(binding, globalConfig)) {
-            throw Object.assign(new Error('model route not allowed'), {
-              response: text(bindingRefusal(binding, globalConfig, { tier })),
-            });
-          }
-          backend = dispatchMode;
-          mode = dispatchMode;
-        }
-        const origin = extendOrigin({ inherited: INHERITED_ORIGIN, backend, cwd: workDir, source: ORCHESTRATOR, depthLimit });
+      for (const validated of validatedItems) {
+        const backend = validated.worker ? validated.profile.backend : dispatchMode;
+        const mode = validated.worker ? 'cli' : dispatchMode;
+        const origin = extendOrigin({ inherited: INHERITED_ORIGIN, backend, cwd: validated.workDir, source: ORCHESTRATOR, depthLimit });
         if (!origin.ok) throw Object.assign(new Error('origin guard refused dispatch'), { response: originRefusal(origin) });
-        const effectivePreset = worker ? null : presetForTier(tier, merged.preset, sessionConfig);
-        const presetExplicit = typeof merged.preset === 'string' && merged.preset.trim() !== '' ? merged.preset.trim() : null;
         const item = {
-          index, task, taskWithContract, workDir, allowConcurrent, effort, timeout,
-          worker, profile, perm, tier, binding, origin: origin.origin, effectivePreset,
-          presetExplicit, merged, backend, mode, lock: null,
+          ...validated,
+          origin: origin.origin,
+          backend,
+          mode,
+          lock: null,
         };
         // Every writer is reserved before any item starts. The lock table itself
         // catches two writers in this batch that name the same canonical cwd.
-        item.lock = await acquireDispatchLock({ cwd: workDir, backend, mode, allowConcurrent });
+        item.lock = await acquireDispatchLock({ cwd: item.workDir, backend, mode, allowConcurrent: item.allowConcurrent });
         acquiredLocks.push(item.lock);
         prepared.push(item);
       }

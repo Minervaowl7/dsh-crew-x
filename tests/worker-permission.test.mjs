@@ -146,11 +146,23 @@ test('DSH_CREW_MAX_PERMISSION enforces ceiling and full-access requires explicit
   assert.equal(full.childMaxPermission, 'full-access');
 });
 
-test('resolveEffectivePreset prioritizes explicit preset then tier config fallback', () => {
-  const cfg = { preset_flash: 'fast-coder', preset_pro: 'deep-reviewer' };
+test('resolveEffectivePreset prioritizes explicit preset > built-in preset > custom tier preset > default', () => {
+  const cfg = {
+    preset_flash: 'fast-coder',
+    preset_pro: 'deep-reviewer',
+    custom_tiers: [
+      { id: 'qwen3', provider: 'ollama', model: 'qwen3:8b', preset: 'local-auditor' },
+      { id: 'bare', provider: 'ollama', model: 'llama3', preset: '   ' },
+    ],
+  };
   assert.equal(resolveEffectivePreset({ preset: '  custom-one  ', tier: 'flash', config: cfg }), 'custom-one');
+  assert.equal(resolveEffectivePreset({ preset: '  custom-one  ', tier: 'qwen3', config: cfg }), 'custom-one');
   assert.equal(resolveEffectivePreset({ preset: '   ', tier: 'flash', config: cfg }), 'fast-coder');
   assert.equal(resolveEffectivePreset({ tier: 'pro', config: cfg }), 'deep-reviewer');
+  // Custom tier uses its own preset and must NOT fall back to preset_pro.
+  assert.equal(resolveEffectivePreset({ tier: 'qwen3', config: cfg }), 'local-auditor');
+  assert.equal(resolveEffectivePreset({ tier: 'bare', config: cfg }), 'default');
+  assert.equal(resolveEffectivePreset({ tier: 'unknown-tier', config: cfg }), 'default');
   assert.equal(resolveEffectivePreset({ tier: 'flash', config: {} }), 'default');
 });
 

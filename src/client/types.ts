@@ -18,6 +18,13 @@ export interface CustomProvider {
   imagegen_command?: string;
 }
 
+export interface CustomTierConfig {
+  id: string;
+  provider: string;
+  model: string;
+  preset: string;
+}
+
 export interface CrewConfig {
   default_tier: DefaultTier;
   default_effort: DefaultEffort;
@@ -31,6 +38,7 @@ export interface CrewConfig {
   imagegen_provider: string;
   custom_providers: CustomProvider[];
   extra_models: Record<string, string[]>;
+  custom_tiers: CustomTierConfig[];
   flash_provider: string;
   flash_model: string;
   pro_provider: string;

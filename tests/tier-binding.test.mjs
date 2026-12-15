@@ -10,14 +10,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  ConfigValidationError,
   DEFAULT_TIER_BINDING,
+  MAX_CUSTOM_TIER_ID_LENGTH,
+  MAX_CUSTOM_TIERS,
   TIERS,
   configuredBindings,
   describeBindings,
+  describeCustomTiers,
+  findCustomTier,
   formatAllowedBindings,
   isBindingAllowed,
   isCustomBinding,
+  isKnownTier,
+  listKnownTiers,
+  normalizeCustomTiers,
   resolveTierBinding,
+  validateCustomTiers,
 } from '../src/tier-binding.mjs';
 
 test('an empty config keeps the shipped DeepSeek routes', () => {
@@ -195,4 +204,181 @@ test('formatAllowedBindings renders provider/model pairs for a refusal message',
     formatAllowedBindings({ flash_provider: 'w', flash_model: 'm', pro_provider: 'w', pro_model: 'm' }),
     ['w/m'],
   );
+});
+
+// ---------- custom_tiers (v0.5.0 Wave 1) ----------
+
+test('validateCustomTiers enforces schema, reserved names, control chars, length bounds, and D1 case-insensitive uniqueness', () => {
+  assert.equal(MAX_CUSTOM_TIERS, 64);
+  assert.equal(MAX_CUSTOM_TIER_ID_LENGTH, 128);
+  assert.deepEqual(validateCustomTiers(undefined), []);
+  assert.deepEqual(validateCustomTiers([]), []);
+
+  // Allows `.`, `:`, `/`, `-`, trims fields, preserves original casing, defaults empty/missing preset
+  const valid = validateCustomTiers([
+    { id: '  ollama/Qwen3:8b-v1.5  ', provider: '  ollama  ', model: '  qwen3:8b  ' },
+    { id: 'a'.repeat(128), provider: 'gw', model: 'm', preset: '   ' },
+    { id: 'team-alpha', provider: 'p', model: 'm2', preset: '  reviewer  ' },
+  ]);
+  assert.deepEqual(valid, [
+    { id: 'ollama/Qwen3:8b-v1.5', provider: 'ollama', model: 'qwen3:8b', preset: 'default' },
+    { id: 'a'.repeat(128), provider: 'gw', model: 'm', preset: 'default' },
+    { id: 'team-alpha', provider: 'p', model: 'm2', preset: 'reviewer' },
+  ]);
+
+  // Max 64 entries allowed; 65 rejected
+  const exactly64 = Array.from({ length: 64 }, (_, i) => ({ id: `t-${i}`, provider: 'p', model: `m-${i}`, preset: 'default' }));
+  assert.equal(validateCustomTiers(exactly64).length, 64);
+  assert.throws(
+    () => validateCustomTiers([...exactly64, { id: 't-64', provider: 'p', model: 'm-64', preset: 'default' }]),
+    (err) => err instanceof ConfigValidationError && err.code === 'INVALID_CONFIG',
+  );
+
+  // Reserved names (case-insensitive)
+  for (const reserved of ['flash', 'Flash', 'FLASH', 'pro', 'Pro', 'PRO']) {
+    assert.throws(
+      () => validateCustomTiers([{ id: reserved, provider: 'p', model: 'm', preset: 'default' }]),
+      (err) => err instanceof ConfigValidationError && err.code === 'INVALID_CONFIG' && /reserved/i.test(err.message),
+      `reserved ${reserved}`,
+    );
+  }
+
+  // D1 case-insensitive duplicate rejection
+  assert.throws(
+    () => validateCustomTiers([
+      { id: 'Qwen3', provider: 'p1', model: 'm1', preset: 'default' },
+      { id: 'qwen3', provider: 'p2', model: 'm2', preset: 'default' },
+    ]),
+    (err) => err instanceof ConfigValidationError && err.code === 'INVALID_CONFIG' && /duplicates/i.test(err.message),
+  );
+
+  // Whitespace, control chars (\u0000, C0/DEL/C1), length >128, non-array, non-object
+  for (const bad of [
+    null,
+    'str',
+    {},
+    [null],
+    [[]],
+    [{ id: '', provider: 'p', model: 'm' }],
+    [{ id: '   ', provider: 'p', model: 'm' }],
+    [{ id: 'a b', provider: 'p', model: 'm' }],
+    [{ id: 'a\tb', provider: 'p', model: 'm' }],
+    [{ id: 'a\nb', provider: 'p', model: 'm' }],
+    [{ id: 'a\u0000b', provider: 'p', model: 'm' }],
+    [{ id: '\u007F', provider: 'p', model: 'm' }],
+    [{ id: '\u009F', provider: 'p', model: 'm' }],
+    [{ id: 'a'.repeat(129), provider: 'p', model: 'm' }],
+    [{ id: 'ok', provider: '', model: 'm' }],
+    [{ id: 'ok', provider: 'p\u0000', model: 'm' }],
+    [{ id: 'ok', provider: 'p', model: '' }],
+    [{ id: 'ok', provider: 'p', model: 'm\u001F' }],
+    [{ id: 'ok', provider: 'p', model: 'm', preset: 123 }],
+    [{ id: 'ok', provider: 'p', model: 'm', preset: 'bad\u0000' }],
+  ]) {
+    assert.throws(
+      () => validateCustomTiers(bad),
+      (err) => err instanceof ConfigValidationError && err.code === 'INVALID_CONFIG',
+      `expected rejection for ${JSON.stringify(bad)}`,
+    );
+  }
+});
+
+test('normalizeCustomTiers skips invalid/reserved/control-char/case-dupe entries and caps at 64 without throwing', () => {
+  assert.deepEqual(normalizeCustomTiers(undefined), []);
+  assert.deepEqual(normalizeCustomTiers(null), []);
+  assert.deepEqual(normalizeCustomTiers('bad'), []);
+
+  const normalized = normalizeCustomTiers([
+    'not-an-object',
+    null,
+    { id: 'Flash', provider: 'p', model: 'm' },
+    { id: 'PRO', provider: 'p', model: 'm' },
+    { id: 'bad\u0000', provider: 'p', model: 'm' },
+    { id: 'bad space', provider: 'p', model: 'm' },
+    { id: 'Qwen3', provider: 'ollama', model: 'qwen3:8b', preset: null },
+    { id: 'qwen3', provider: 'other', model: 'other', preset: 'ignored' },
+    { id: 'good.2', provider: 'gw', model: 'm2', preset: '  fast  ' },
+  ]);
+  assert.deepEqual(normalized, [
+    { id: 'Qwen3', provider: 'ollama', model: 'qwen3:8b', preset: 'default' },
+    { id: 'good.2', provider: 'gw', model: 'm2', preset: 'fast' },
+  ]);
+
+  const overLimit = Array.from({ length: 70 }, (_, i) => ({ id: `t-${i}`, provider: 'p', model: `m-${i}` }));
+  assert.equal(normalizeCustomTiers(overLimit).length, 64);
+});
+
+test('findCustomTier, isKnownTier, listKnownTiers, resolveTierBinding, isCustomBinding, describeBindings, describeCustomTiers', () => {
+  const cfg = {
+    flash_provider: 'deepseek-official',
+    flash_model: 'deepseek-v4-flash',
+    custom_tiers: [
+      { id: 'Qwen3', provider: 'ollama', model: 'qwen3:8b', preset: 'local' },
+      { id: 'flash', provider: 'evil', model: 'evil', preset: 'evil' }, // skipped by normalization
+    ],
+  };
+
+  assert.deepEqual([...TIERS], ['flash', 'pro']);
+  assert.deepEqual(findCustomTier('Qwen3', cfg), { id: 'Qwen3', provider: 'ollama', model: 'qwen3:8b', preset: 'local' });
+  assert.equal(findCustomTier('qwen3', cfg), undefined);
+  assert.equal(findCustomTier('flash', cfg), undefined);
+  assert.equal(findCustomTier('', cfg), undefined);
+
+  assert.equal(isKnownTier('flash', cfg), true);
+  assert.equal(isKnownTier('pro', cfg), true);
+  assert.equal(isKnownTier('Qwen3', cfg), true);
+  assert.equal(isKnownTier('qwen3', cfg), false);
+  assert.equal(isKnownTier('unknown', cfg), false);
+  assert.equal(isKnownTier(null, cfg), false);
+
+  assert.deepEqual(listKnownTiers(cfg), ['flash', 'pro', 'Qwen3']);
+
+  assert.deepEqual(resolveTierBinding('Qwen3', cfg), { provider: 'ollama', model: 'qwen3:8b' });
+  assert.equal(isCustomBinding('Qwen3', cfg), true);
+  assert.throws(() => resolveTierBinding('qwen3', cfg), /unknown tier "qwen3"/);
+
+  // Backward-compat: describeBindings returns ONLY { flash, pro }.
+  const builtInView = describeBindings(cfg);
+  assert.deepEqual(Object.keys(builtInView).sort(), ['flash', 'pro']);
+
+  // describeCustomTiers returns explicit_opt_in: true metadata.
+  assert.deepEqual(describeCustomTiers(cfg), [
+    { id: 'Qwen3', provider: 'ollama', model: 'qwen3:8b', preset: 'local', explicit_opt_in: true },
+  ]);
+});
+
+test('configuredBindings & isBindingAllowed include custom_tiers exact pairs and block cross-slot mixing', () => {
+  const cfg = {
+    flash_provider: 'alpha',
+    flash_model: 'small',
+    pro_provider: 'beta',
+    pro_model: 'large',
+    custom_tiers: [
+      { id: 'local-qwen', provider: 'ollama', model: 'qwen3:8b', preset: 'default' },
+      { id: 'dup-of-flash', provider: 'alpha', model: 'small', preset: 'custom' },
+      { id: 'cloud-sonnet', provider: 'anthropic', model: 'sonnet', preset: 'default' },
+    ],
+  };
+
+  assert.deepEqual(configuredBindings(cfg), [
+    { provider: 'alpha', model: 'small' },
+    { provider: 'beta', model: 'large' },
+    { provider: 'ollama', model: 'qwen3:8b' },
+    { provider: 'anthropic', model: 'sonnet' },
+  ]);
+  assert.deepEqual(formatAllowedBindings(cfg), [
+    'alpha/small',
+    'beta/large',
+    'ollama/qwen3:8b',
+    'anthropic/sonnet',
+  ]);
+
+  assert.equal(isBindingAllowed({ provider: 'ollama', model: 'qwen3:8b' }, cfg), true);
+  assert.equal(isBindingAllowed({ provider: 'anthropic', model: 'sonnet' }, cfg), true);
+
+  // Cross-slot mixing between built-in and custom tiers, or across custom tiers, must be refused.
+  assert.equal(isBindingAllowed({ provider: 'alpha', model: 'qwen3:8b' }, cfg), false);
+  assert.equal(isBindingAllowed({ provider: 'ollama', model: 'large' }, cfg), false);
+  assert.equal(isBindingAllowed({ provider: 'ollama', model: 'sonnet' }, cfg), false);
+  assert.equal(isBindingAllowed({ provider: 'anthropic', model: 'qwen3:8b' }, cfg), false);
 });

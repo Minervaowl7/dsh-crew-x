@@ -143,3 +143,211 @@ test('tier-binding-view selects, patches, fallbacks, and probe formatting', asyn
     cleanup();
   }
 });
+
+test('custom tiers: D1/D3 validation, collision auto-suffixing, non-empty options, and idLocked/draft lifecycle', async () => {
+  const { mod, cleanup } = await loadHelperModule();
+  try {
+    const {
+      MAX_CUSTOM_TIERS,
+      MAX_CUSTOM_TIER_ID_LENGTH,
+      generateUniqueCustomTierId,
+      customTierProviderSelectOptions,
+      customTierModelSelectOptions,
+      validateCustomTierRow,
+      validateCustomTierDrafts,
+      createDraftsFromConfig,
+      createNewCustomTierDraft,
+      isCustomTierDraftDirty,
+      updateCustomTierDraftProvider,
+      updateCustomTierDraftModel,
+      updateCustomTierDraftId,
+      unlockCustomTierDraftId,
+      updateCustomTierDraftPreset,
+      revertCustomTierDraft,
+      deleteCustomTierDraft,
+      buildCustomTiersSavePayload,
+      markCustomTierDraftSaved,
+      syncCustomTierDraftsWithConfig,
+    } = mod;
+
+    // 1. D3 case-insensitive collision auto-suffixing (including flash/pro & 128-char boundary).
+    assert.equal(generateUniqueCustomTierId('glm-5.3-flash', []), 'glm-5.3-flash');
+    assert.equal(generateUniqueCustomTierId('glm-5.3-flash', ['GLM-5.3-FLASH']), 'glm-5.3-flash-2');
+    assert.equal(
+      generateUniqueCustomTierId('glm-5.3-flash', ['glm-5.3-flash', 'GLM-5.3-FLASH-2', 'glm-5.3-flash-3']),
+      'glm-5.3-flash-4',
+    );
+    assert.equal(generateUniqueCustomTierId('Flash', []), 'Flash-2');
+    assert.equal(generateUniqueCustomTierId('pro', ['PRO-2']), 'pro-3');
+
+    const long128 = 'a'.repeat(MAX_CUSTOM_TIER_ID_LENGTH);
+    const suffixedLong = generateUniqueCustomTierId(long128, [long128.toUpperCase()]);
+    assert.equal(suffixedLong.length, MAX_CUSTOM_TIER_ID_LENGTH);
+    assert.equal(suffixedLong.endsWith('-2'), true);
+
+    assert.equal(generateUniqueCustomTierId('  my model\tname ', []), 'my-model-name');
+    assert.equal(generateUniqueCustomTierId('   ', []), 'custom-tier');
+
+    // 2. Provider/model options omit empty default items.
+    const ctProvOpts = customTierProviderSelectOptions(CATALOG, '', COPY);
+    assert.deepEqual(ctProvOpts.map((o) => o.value), ['deepseek-official', 'workbuddy', 'empty-prov']);
+    assert.equal(ctProvOpts.some((o) => o.value === ''), false);
+
+    const ctProvSaved = customTierProviderSelectOptions(CATALOG, 'ollama-local', COPY);
+    assert.deepEqual(ctProvSaved.at(-1), { value: 'ollama-local', label: 'ollama-local (未在当前列表)' });
+
+    const ctModelOpts = customTierModelSelectOptions(CATALOG, 'workbuddy', '');
+    assert.deepEqual(ctModelOpts.map((o) => o.value), ['deepseek-v4.1-flash', 'glm-5.3-flash']);
+    assert.equal(ctModelOpts.some((o) => o.value === ''), false);
+
+    const ctModelWithUnknown = customTierModelSelectOptions(CATALOG, 'empty-prov', 'llama3.2:latest');
+    assert.deepEqual(ctModelWithUnknown, [{ value: 'llama3.2:latest', label: 'llama3.2:latest' }]);
+
+    // 3. D1/D3 row & list validation.
+    const validRow = validateCustomTierRow(
+      { rowKey: 'r1', id: '  glm-fast  ', provider: ' workbuddy ', model: ' glm-5.3-flash ', preset: '  ' },
+      [],
+    );
+    assert.equal(validRow.valid, true);
+    assert.deepEqual(validRow.normalized, {
+      id: 'glm-fast',
+      provider: 'workbuddy',
+      model: 'glm-5.3-flash',
+      preset: 'default',
+    });
+
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: '', provider: 'p', model: 'm', preset: '' }, []).errors.id);
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: 'a'.repeat(129), provider: 'p', model: 'm', preset: '' }, []).errors.id);
+    assert.equal(validateCustomTierRow({ rowKey: 'r1', id: 'a'.repeat(128), provider: 'p', model: 'm', preset: '' }, []).valid, true);
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: 'bad id', provider: 'p', model: 'm', preset: '' }, []).errors.id);
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: 'bad\tid', provider: 'p', model: 'm', preset: '' }, []).errors.id);
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: 'FLASH', provider: 'p', model: 'm', preset: '' }, []).errors.id);
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: 'Pro', provider: 'p', model: 'm', preset: '' }, []).errors.id);
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: 'ok', provider: '', model: 'm', preset: '' }, []).errors.provider);
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: 'ok', provider: 'p\n1', model: 'm', preset: '' }, []).errors.provider);
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: 'ok', provider: 'p', model: '', preset: '' }, []).errors.model);
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: 'ok', provider: 'p', model: 'm\u0007', preset: '' }, []).errors.model);
+    assert.ok(validateCustomTierRow({ rowKey: 'r1', id: 'ok', provider: 'p', model: 'm', preset: 'pre\u0000' }, []).errors.preset);
+
+    const dupCheck = validateCustomTierDrafts([
+      { rowKey: 'k1', id: 'Alpha', provider: 'p', model: 'm', preset: 'default', idLocked: true, isNew: false, savedSnapshot: null },
+      { rowKey: 'k2', id: 'alpha', provider: 'p', model: 'm', preset: 'default', idLocked: true, isNew: true, savedSnapshot: null },
+    ]);
+    assert.equal(dupCheck.valid, false);
+    assert.ok(dupCheck.rowErrors.k1.id);
+    assert.ok(dupCheck.rowErrors.k2.id);
+
+    const tooMany = Array.from({ length: MAX_CUSTOM_TIERS + 1 }, (_, i) => ({
+      rowKey: `k-${i}`,
+      id: `tier-${i}`,
+      provider: 'p',
+      model: 'm',
+      preset: 'default',
+      idLocked: true,
+      isNew: false,
+      savedSnapshot: null,
+    }));
+    const tooManyRes = validateCustomTierDrafts(tooMany);
+    assert.equal(tooManyRes.valid, false);
+    assert.ok(tooManyRes.listError);
+
+    // 4. Draft lifecycle & idLocked state transitions.
+    let seq = 0;
+    const nextKey = () => `rk-${++seq}`;
+    const saved = createDraftsFromConfig(
+      [{ id: 'deepseek-v4-flash', provider: 'deepseek-official', model: 'deepseek-v4-flash', preset: 'standard' }],
+      nextKey,
+    );
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].idLocked, true);
+    assert.equal(saved[0].isNew, false);
+    assert.equal(isCustomTierDraftDirty(saved[0]), false);
+
+    // New row starts unlocked, picks first available provider + models[0].id, and auto-suffixes on collision.
+    const newDraft = createNewCustomTierDraft(saved, CATALOG, nextKey);
+    assert.equal(newDraft.idLocked, false);
+    assert.equal(newDraft.isNew, true);
+    assert.equal(newDraft.provider, 'deepseek-official');
+    assert.equal(newDraft.model, 'deepseek-v4-flash');
+    assert.equal(newDraft.id, 'deepseek-v4-flash-2');
+    assert.equal(newDraft.preset, 'default');
+
+    // Empty catalog produces blank provider/model/id with idLocked: false.
+    const emptyDraft = createNewCustomTierDraft([], [], nextKey);
+    assert.equal(emptyDraft.idLocked, false);
+    assert.equal(emptyDraft.provider, '');
+    assert.equal(emptyDraft.model, '');
+    assert.equal(emptyDraft.id, '');
+
+    let rows = [...saved, newDraft];
+    const rk2 = newDraft.rowKey;
+
+    // Switching provider while unlocked updates model & auto-follows id.
+    rows = updateCustomTierDraftProvider(rows, rk2, 'workbuddy', CATALOG);
+    assert.equal(rows[1].provider, 'workbuddy');
+    assert.equal(rows[1].model, 'deepseek-v4.1-flash');
+    assert.equal(rows[1].id, 'deepseek-v4.1-flash');
+    assert.equal(rows[1].idLocked, false);
+
+    // Switching model while unlocked updates id.
+    rows = updateCustomTierDraftModel(rows, rk2, 'glm-5.3-flash');
+    assert.equal(rows[1].model, 'glm-5.3-flash');
+    assert.equal(rows[1].id, 'glm-5.3-flash');
+
+    // Manual ID edit locks idLocked = true; subsequent model/provider changes preserve id.
+    rows = updateCustomTierDraftId(rows, rk2, 'my-custom-glm');
+    assert.equal(rows[1].idLocked, true);
+    assert.equal(rows[1].id, 'my-custom-glm');
+    rows = updateCustomTierDraftModel(rows, rk2, 'deepseek-v4.1-flash');
+    assert.equal(rows[1].model, 'deepseek-v4.1-flash');
+    assert.equal(rows[1].id, 'my-custom-glm');
+
+    // Unlock / reset-to-model-name sets idLocked = false and re-syncs id from current model.
+    rows = unlockCustomTierDraftId(rows, rk2);
+    assert.equal(rows[1].idLocked, false);
+    assert.equal(rows[1].id, 'deepseek-v4.1-flash');
+
+    // Save payload & mark saved.
+    rows = updateCustomTierDraftPreset(rows, rk2, 'ptc');
+    const payload = buildCustomTiersSavePayload(rows, rk2);
+    assert.deepEqual(payload, [
+      { id: 'deepseek-v4-flash', provider: 'deepseek-official', model: 'deepseek-v4-flash', preset: 'standard' },
+      { id: 'deepseek-v4.1-flash', provider: 'workbuddy', model: 'deepseek-v4.1-flash', preset: 'ptc' },
+    ]);
+    rows = markCustomTierDraftSaved(rows, rk2, payload[1]);
+    assert.equal(rows[1].isNew, false);
+    assert.equal(rows[1].idLocked, true);
+    assert.equal(isCustomTierDraftDirty(rows[1]), false);
+
+    // Escape rollback on edited saved row restores snapshot and idLocked: true.
+    rows = updateCustomTierDraftModel(rows, rk2, 'glm-5.3-flash');
+    assert.equal(isCustomTierDraftDirty(rows[1]), true);
+    rows = revertCustomTierDraft(rows, rk2);
+    assert.equal(rows[1].model, 'deepseek-v4.1-flash');
+    assert.equal(rows[1].idLocked, true);
+    assert.equal(isCustomTierDraftDirty(rows[1]), false);
+
+    // Escape rollback on new unsaved draft removes it.
+    const extraNew = createNewCustomTierDraft(rows, CATALOG, nextKey);
+    rows = [...rows, extraNew];
+    assert.equal(rows.length, 3);
+    rows = revertCustomTierDraft(rows, extraNew.rowKey);
+    assert.equal(rows.length, 2);
+
+    // Delete & syncCustomTierDraftsWithConfig preserve stable rowKeys and dirty drafts.
+    rows = updateCustomTierDraftPreset(rows, rk2, 'minimal');
+    const synced = syncCustomTierDraftsWithConfig(rows, [
+      { id: 'deepseek-v4-flash', provider: 'deepseek-official', model: 'deepseek-v4-flash', preset: 'cordis' },
+      { id: 'deepseek-v4.1-flash', provider: 'workbuddy', model: 'deepseek-v4.1-flash', preset: 'ptc' },
+    ], nextKey);
+    assert.equal(synced[0].rowKey, saved[0].rowKey);
+    assert.equal(synced[0].preset, 'cordis');
+    assert.equal(synced[1].rowKey, rk2);
+    assert.equal(synced[1].preset, 'minimal'); // dirty edit preserved
+
+    rows = deleteCustomTierDraft(rows, rk2);
+    assert.equal(rows.length, 1);
+  } finally {
+    cleanup();
+  }
+});

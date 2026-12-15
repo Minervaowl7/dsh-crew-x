@@ -20,6 +20,13 @@ export interface CustomProviderConfig {
   [key: string]: unknown;
 }
 
+export interface CustomTierConfig {
+  id: string;
+  provider: string;
+  model: string;
+  preset: string;
+}
+
 export interface GlobalConfig {
   default_tier: TierName;
   default_effort: EffortLevel;
@@ -33,6 +40,7 @@ export interface GlobalConfig {
   imagegen_provider: string;
   custom_providers: CustomProviderConfig[];
   extra_models: Record<string, string[]>;
+  custom_tiers: CustomTierConfig[];
   flash_provider: string;
   flash_model: string;
   pro_provider: string;

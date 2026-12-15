@@ -30,7 +30,7 @@ import { GLOBAL_CONFIG_DEFAULTS } from '../src/config-store.mjs';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 
-const EXPECTED_VERSION = '0.4.0';
+const EXPECTED_VERSION = '0.5.0';
 
 const HUB_CONFIG_KEYS = [
   'hub_target',
@@ -62,7 +62,7 @@ const DOGMAS = [
 // 1. version alignment
 // ---------------------------------------------------------------------------
 
-test('package.json, plugin.json, marketplace.json and server.mjs all report 0.4.0', () => {
+test('package.json, plugin.json, marketplace.json and server.mjs all report 0.5.0', () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.version, EXPECTED_VERSION, 'package.json version');
 
@@ -81,8 +81,8 @@ test('package.json, plugin.json, marketplace.json and server.mjs all report 0.4.
   const server = read('src', 'server.mjs');
   assert.match(
     server,
-    /new McpServer\(\{\s*name:\s*'dsh-crew-x',\s*version:\s*'0\.4\.0'\s*\}\)/,
-    "src/server.mjs must declare new McpServer({ name: 'dsh-crew-x', version: '0.4.0' })",
+    /new McpServer\(\{\s*name:\s*'dsh-crew-x',\s*version:\s*'0\.5\.0'\s*\}\)/,
+    "src/server.mjs must declare new McpServer({ name: 'dsh-crew-x', version: '0.5.0' })",
   );
   assert.equal(
     /new McpServer\([^)]*version:\s*'0\.3\.\d'/.test(server),

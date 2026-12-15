@@ -21,8 +21,8 @@ import {
 import {
   formatAllowedBindings,
   isBindingAllowed,
+  isKnownTier,
   resolveTierBinding,
-  TIERS,
 } from '../tier-binding.mjs';
 import {
   resolveOnApproval,
@@ -213,11 +213,13 @@ export async function spawnOneShot(registry, {
   inline_limit,
   inlineLimit,
 } = {}) {
-  if (!TIERS.includes(tier)) throw new Error(`unknown tier "${tier}"`);
   // An explicit {provider, model} from the caller wins (the MCP process owns
   // session-level overrides, exactly as it does for presets); otherwise the
   // hub's own stored config decides, and failing that the tier default.
   const cfg = registry.getConfig?.() ?? {};
+  if (!isKnownTier(tier, cfg)) {
+    throw new HubRequestError(`unknown tier ${JSON.stringify(tier)}`, { status: 400, code: 'INVALID_TIER' });
+  }
   const bound = resolveTierBinding(tier, cfg);
   const resolvedProvider = typeof provider === 'string' && provider.trim() !== '' ? provider.trim() : bound.provider;
   const resolvedModel = typeof model === 'string' && model.trim() !== '' ? model.trim() : bound.model;
@@ -569,11 +571,11 @@ export async function spawnBatch(registry, specs = []) {
       throw fail('task must be a non-empty string');
     }
 
-    const tier = nonBlank(spec.tier) ?? 'flash';
-    if (!TIERS.includes(tier)) throw fail(`unknown tier ${JSON.stringify(tier)}`, 'INVALID_TIER');
     if (spec.tier !== undefined && nonBlank(spec.tier) === null) {
       throw fail(`tier must be a non-empty string (got ${JSON.stringify(spec.tier)})`, 'INVALID_TIER');
     }
+    const tier = nonBlank(spec.tier) ?? 'flash';
+    if (!isKnownTier(tier, cfg)) throw fail(`unknown tier ${JSON.stringify(tier)}`, 'INVALID_TIER');
 
     const bound = resolveTierBinding(tier, cfg);
     const resolvedProvider = nonBlank(spec.provider) ?? bound.provider;

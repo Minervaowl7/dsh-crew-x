@@ -11,6 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.5.0] - 2026-12-14
+
+### 🧩 Custom Tiers (`custom_tiers`) — Explicit Opt-In Named Model Routes
+
+- **Core validation, allow-list & preset resolution** (`src/tier-binding.mjs`, `src/config-store.mjs`, `src/permission-policy.mjs`, `src/types.d.ts`): added `CustomTierConfig` (`{ id, provider, model, preset }`, max `64` entries, `1..128` char IDs forbidding whitespace and control characters, rejecting reserved `flash`/`pro` and duplicate IDs case-insensitively). `writeGlobalConfig` strictly validates via `validateCustomTiers` (`ConfigValidationError`, `code: 'INVALID_CONFIG'`), while `readGlobalConfig` leniently skips invalid/duplicate entries via `normalizeCustomTiers`. Added `findCustomTier`, `isKnownTier`, `listKnownTiers`, and `describeCustomTiers` (`explicit_opt_in: true`), merged exact `(provider, model)` pairs into `configuredBindings` / `isBindingAllowed` (Issue #1 strict pair allow-list, no cross-slot mixing), and updated `resolveEffectivePreset` precedence (`explicit preset > preset_flash/preset_pro > custom_tiers[].preset > 'default'`).
+- **Hub defense-in-depth & standalone validation** (`src/hub/routes.mjs`, `src/hub/one-shot-runner.mjs`, `src/hub/persistent-runner.mjs`, `src/jobs.mjs`): validates `tier` and `isBindingAllowed` across Hub `/jobs`, `/jobs/batch`, `/persistent-sessions`, `/worker-probe`, and standalone `startJob`, rejecting unknown/revoked tiers, partial `provider`/`model` half-overrides, and unconfigured route mixes fail-closed before locks or execution.
+- **MCP Phase 0 gate, read-only exposure & zero-restart hot reload** (`src/mcp/swarm-dispatch.mjs`, `src/server.mjs`): enforces Phase 0 `INVALID_TIER` fail-closed rejection on `dsh_swarm_worker` (`task` and `tasks[]`) and `dsh_worker_probe` before any `cwd` lock or Hub cold-start; exposes read-only `custom_tiers` (`explicit_opt_in: true`) and `custom_tiers_note` from `dsh_worker_config` while stripping any session-side `custom_tiers` overrides; re-reads `config.json` on each dispatch for zero-restart hot reload.
+- **Settings UI & 4-host docs sync** (`src/client/components/CustomTiersSection.tsx`, `src/client/tier-binding-view.ts`, `templates/playbook.core.md`, `README.md`, `README.zh.md`): added bilingual `CustomTiersSection` CRUD management with inline validation, per-row route probing, and synced all 12 host docs via `scripts/sync-host-docs.mjs`.
+
+### 🏗️ v0.4.1 Engineering Guardrails — Modular Refactor, Strict Typing & CI Gates
+
+- **Modular backend & frontend decomposition**: extracted `src/mcp/swarm-dispatch.mjs` and `src/mcp/hub-router.mjs` from `src/server.mjs`; decomposed `src/hub/index.mjs` into `src/hub/routes.mjs`, `src/hub/one-shot-runner.mjs`, `src/hub/persistent-runner.mjs`, `src/hub/watchdogs.mjs`, and `src/hub/http-helpers.mjs`; extracted `src/config-store.mjs` (with UTF-8 BOM tolerance), split per-host installers (`src/install/{agy,claude,codex,grok,shared}.mjs`), and decomposed `src/client/` into focused strict-TS components and `useCrewConfig` hook with merged `RuntimeHubCard` (`hubUrl` reporting).
+- **Static typechecking, SSOT host docs & cross-OS CI**: enabled strict `tsconfig.client.json` and backend `tsconfig.check.json` (`// @ts-check` + `src/types.d.ts`), introduced `scripts/sync-host-docs.mjs` + `templates/` SSOT generation for all 12 host docs, and wired cross-OS CI/release verification gates (`.github/workflows/ci.yml`, `.github/workflows/release.yml`).
+
+---
+
 ## [0.4.0] - 2026-12-09
 
 ### 🌐 Managed Headless Web Hub & Orthogonal Routing

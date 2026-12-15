@@ -14,9 +14,29 @@
 // provider settings, this plugin's custom-provider list for the vision route,
 // and a third one for workers).
 
+/** @typedef {import('./types.d.ts').CustomTierConfig} CustomTierConfig */
 /** @typedef {import('./types.d.ts').TierBinding} TierBinding */
 /** @typedef {import('./types.d.ts').TierName} TierName */
 /** @typedef {import('./types.d.ts').GlobalConfig} GlobalConfig */
+
+export const MAX_CUSTOM_TIERS = 64;
+export const MAX_CUSTOM_TIER_ID_LENGTH = 128;
+
+const CUSTOM_TIER_ID_RE = /^[^\s\u0000-\u001F\u007F-\u009F]+$/u;
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F]/u;
+
+/** Structured config validation failure. */
+export class ConfigValidationError extends Error {
+  /**
+   * @param {string} message
+   * @param {{ code?: string }} [options]
+   */
+  constructor(message, { code = 'INVALID_CONFIG' } = {}) {
+    super(message);
+    this.name = 'ConfigValidationError';
+    this.code = code;
+  }
+}
 
 /** The built-in DeepSeek route for each tier — the behaviour before #10. */
 export const DEFAULT_TIER_BINDING = Object.freeze({
@@ -32,36 +52,216 @@ function configured(value) {
 }
 
 /**
+ * Validate and normalize one `custom_tiers` entry without mutating input.
+ * @param {unknown} entry
+ * @param {number} index
+ * @returns {{ ok: true, value: CustomTierConfig } | { ok: false, reason: string }}
+ */
+function parseCustomTierEntry(entry, index) {
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+    return { ok: false, reason: `custom_tiers[${index}] must be an object` };
+  }
+  const obj = /** @type {Record<string, unknown>} */ (entry);
+
+  if (typeof obj.id !== 'string') {
+    return { ok: false, reason: `custom_tiers[${index}].id must be a string` };
+  }
+  const id = obj.id.trim();
+  if (id.length < 1 || id.length > MAX_CUSTOM_TIER_ID_LENGTH) {
+    return { ok: false, reason: `custom_tiers[${index}].id must be 1..${MAX_CUSTOM_TIER_ID_LENGTH} characters` };
+  }
+  if (!CUSTOM_TIER_ID_RE.test(id)) {
+    return { ok: false, reason: `custom_tiers[${index}].id contains forbidden whitespace or control characters` };
+  }
+  const lowerId = id.toLowerCase();
+  if (lowerId === 'flash' || lowerId === 'pro') {
+    return { ok: false, reason: `custom_tiers[${index}].id ${JSON.stringify(id)} is reserved (cannot be "flash" or "pro")` };
+  }
+
+  if (typeof obj.provider !== 'string') {
+    return { ok: false, reason: `custom_tiers[${index}].provider must be a string` };
+  }
+  const provider = obj.provider.trim();
+  if (provider === '') {
+    return { ok: false, reason: `custom_tiers[${index}].provider must be non-empty` };
+  }
+  if (CONTROL_CHARS_RE.test(provider)) {
+    return { ok: false, reason: `custom_tiers[${index}].provider contains forbidden control characters` };
+  }
+
+  if (typeof obj.model !== 'string') {
+    return { ok: false, reason: `custom_tiers[${index}].model must be a string` };
+  }
+  const model = obj.model.trim();
+  if (model === '') {
+    return { ok: false, reason: `custom_tiers[${index}].model must be non-empty` };
+  }
+  if (CONTROL_CHARS_RE.test(model)) {
+    return { ok: false, reason: `custom_tiers[${index}].model contains forbidden control characters` };
+  }
+
+  let preset = 'default';
+  if (obj.preset !== undefined && obj.preset !== null) {
+    if (typeof obj.preset !== 'string') {
+      return { ok: false, reason: `custom_tiers[${index}].preset must be a string` };
+    }
+    const trimmedPreset = obj.preset.trim();
+    if (trimmedPreset !== '') {
+      if (CONTROL_CHARS_RE.test(trimmedPreset)) {
+        return { ok: false, reason: `custom_tiers[${index}].preset contains forbidden control characters` };
+      }
+      preset = trimmedPreset;
+    }
+  }
+
+  return { ok: true, value: { id, provider, model, preset } };
+}
+
+/**
+ * Strictly validate and normalize `custom_tiers` for config writes.
+ * Throws `ConfigValidationError` (`code: 'INVALID_CONFIG'`) on invalid input.
+ * @param {unknown} raw
+ * @returns {CustomTierConfig[]}
+ */
+export function validateCustomTiers(raw) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    throw new ConfigValidationError('custom_tiers must be an array');
+  }
+  if (raw.length > MAX_CUSTOM_TIERS) {
+    throw new ConfigValidationError(`custom_tiers must have at most ${MAX_CUSTOM_TIERS} entries (got ${raw.length})`);
+  }
+  /** @type {CustomTierConfig[]} */
+  const out = [];
+  const seenIds = new Set();
+  for (let i = 0; i < raw.length; i += 1) {
+    const parsed = parseCustomTierEntry(raw[i], i);
+    if (!parsed.ok) {
+      throw new ConfigValidationError(/** @type {{ ok: false, reason: string }} */ (parsed).reason);
+    }
+    const lowerId = parsed.value.id.toLowerCase();
+    if (seenIds.has(lowerId)) {
+      throw new ConfigValidationError(
+        `custom_tiers[${i}].id ${JSON.stringify(parsed.value.id)} duplicates an earlier custom tier (case-insensitive)`,
+      );
+    }
+    seenIds.add(lowerId);
+    out.push(parsed.value);
+  }
+  return out;
+}
+
+/**
+ * Leniently normalize `custom_tiers` for disk reads: skips non-object, invalid,
+ * reserved-name, control-char, or case-insensitive duplicate entries (keeping
+ * the first valid entry) and caps at 64 entries without throwing.
+ * @param {unknown} raw
+ * @returns {CustomTierConfig[]}
+ */
+export function normalizeCustomTiers(raw) {
+  if (!Array.isArray(raw)) return [];
+  /** @type {CustomTierConfig[]} */
+  const out = [];
+  const seenIds = new Set();
+  for (let i = 0; i < raw.length; i += 1) {
+    if (out.length >= MAX_CUSTOM_TIERS) break;
+    const parsed = parseCustomTierEntry(raw[i], i);
+    if (!parsed.ok) continue;
+    const lowerId = parsed.value.id.toLowerCase();
+    if (seenIds.has(lowerId)) continue;
+    seenIds.add(lowerId);
+    out.push(parsed.value);
+  }
+  return out;
+}
+
+/**
+ * Find a configured custom tier entry by exact tier id.
+ * @param {string} tier
+ * @param {Partial<GlobalConfig>} [config]
+ * @returns {CustomTierConfig | undefined}
+ */
+export function findCustomTier(tier, config = {}) {
+  if (typeof tier !== 'string' || tier === '') return undefined;
+  return normalizeCustomTiers(config?.custom_tiers).find((entry) => entry.id === tier);
+}
+
+/**
+ * True when `tier` is either a built-in tier ('flash' | 'pro') or a configured custom tier id.
+ * @param {unknown} tier
+ * @param {Partial<GlobalConfig>} [config]
+ * @returns {boolean}
+ */
+export function isKnownTier(tier, config = {}) {
+  return typeof tier === 'string' && (TIERS.includes(tier) || Boolean(findCustomTier(tier, config)));
+}
+
+/**
+ * List all known tier ids (`TIERS` followed by normalized custom tier ids).
+ * @param {Partial<GlobalConfig>} [config]
+ * @returns {string[]}
+ */
+export function listKnownTiers(config = {}) {
+  return [...TIERS, ...normalizeCustomTiers(config?.custom_tiers).map((entry) => entry.id)];
+}
+
+/**
+ * Describe configured custom tiers with `explicit_opt_in: true`.
+ * @param {Partial<GlobalConfig>} [config]
+ * @returns {Array<CustomTierConfig & { explicit_opt_in: true }>}
+ */
+export function describeCustomTiers(config = {}) {
+  return normalizeCustomTiers(config?.custom_tiers).map((entry) => ({
+    id: entry.id,
+    provider: entry.provider,
+    model: entry.model,
+    preset: entry.preset,
+    explicit_opt_in: true,
+  }));
+}
+
+/**
  * Resolve one tier against a config object.
  *
- * Provider and model are resolved INDEPENDENTLY, so naming only a model keeps
- * the default provider (the common "same endpoint, different model" case) and
- * naming only a provider keeps the tier's model id (an OpenAI-compatible
- * gateway that serves the same model name). A blank value is not a
- * configuration — it falls back rather than dispatching to "".
+ * Provider and model are resolved INDEPENDENTLY for built-in tiers, so naming
+ * only a model keeps the default provider (the common "same endpoint, different
+ * model" case) and naming only a provider keeps the tier's model id (an
+ * OpenAI-compatible gateway that serves the same model name). A blank value is
+ * not a configuration — it falls back rather than dispatching to "".
+ * Custom tiers resolve from `config.custom_tiers` via `findCustomTier`.
  * @param {TierName|string} tier
  * @param {Partial<GlobalConfig>} [config]
  * @returns {TierBinding}
  */
 export function resolveTierBinding(tier, config = {}) {
-  const fallback = DEFAULT_TIER_BINDING[tier];
-  if (fallback === undefined) {
-    throw new Error(`unknown tier "${tier}" (expected: ${TIERS.join(', ')})`);
+  if (typeof tier === 'string' && Object.hasOwn(DEFAULT_TIER_BINDING, tier)) {
+    const fallback = DEFAULT_TIER_BINDING[tier];
+    return {
+      provider: configured(config[`${tier}_provider`]) ?? fallback.provider,
+      model: configured(config[`${tier}_model`]) ?? fallback.model,
+    };
   }
-  return {
-    provider: configured(config[`${tier}_provider`]) ?? fallback.provider,
-    model: configured(config[`${tier}_model`]) ?? fallback.model,
-  };
+  const custom = typeof tier === 'string' ? findCustomTier(tier, config) : undefined;
+  if (custom !== undefined) {
+    return {
+      provider: custom.provider,
+      model: custom.model,
+    };
+  }
+  throw new Error(`unknown tier "${tier}" (expected: ${listKnownTiers(config).join(', ')})`);
 }
 
 /** True when this tier dispatches somewhere other than the shipped default. */
 export function isCustomBinding(tier, config = {}) {
   const resolved = resolveTierBinding(tier, config);
-  const fallback = DEFAULT_TIER_BINDING[tier];
-  return resolved.provider !== fallback.provider || resolved.model !== fallback.model;
+  if (typeof tier === 'string' && Object.hasOwn(DEFAULT_TIER_BINDING, tier)) {
+    const fallback = DEFAULT_TIER_BINDING[tier];
+    return resolved.provider !== fallback.provider || resolved.model !== fallback.model;
+  }
+  return true;
 }
 
-/** Both tiers at once, for config views. */
+/** Both built-in tiers at once, for config views. */
 export function describeBindings(config = {}) {
   const out = {};
   for (const tier of TIERS) {
@@ -73,10 +273,11 @@ export function describeBindings(config = {}) {
 // ---------- the configured-binding allow list (issue #1) ----------
 //
 // The ONLY routes a worker may dispatch to are the ones this plugin's own
-// config resolves: `<tier>_provider` / `<tier>_model` for flash and pro. A host
-// may expose dozens of other models (it is a general-purpose DSH instance), and
-// an MCP client must not be able to route a worker onto one of them by passing
-// an explicit `provider`/`model`, by probing it, or by rewriting the binding.
+// config resolves: `<tier>_provider` / `<tier>_model` for flash and pro, plus
+// configured `custom_tiers`. A host may expose dozens of other models (it is a
+// general-purpose DSH instance), and an MCP client must not be able to route a
+// worker onto one of them by passing an explicit `provider`/`model`, by probing
+// it, or by rewriting the binding.
 //
 // These three helpers are the whole policy. They are pure, they never mutate
 // `config`, and they deliberately sit BESIDE resolveTierBinding — that resolver
@@ -103,6 +304,12 @@ export function configuredBindings(config = {}) {
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ provider: binding.provider, model: binding.model });
+  }
+  for (const entry of normalizeCustomTiers(config?.custom_tiers)) {
+    const key = bindingKey(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ provider: entry.provider, model: entry.model });
   }
   return out;
 }

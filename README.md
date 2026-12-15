@@ -180,6 +180,10 @@ dsh web
 
 The runtime group carries the merged **Execution & Hub Routing** card exposing `mode`, `hub_target` (`auto` / `desktop` / `web`), `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, and a collapsed-by-default **Advanced: Pin Hub URL** disclosure (`hub_url`) — bilingual copy, inline validation (`0..86400` seconds, non-empty profile, `1..120` boot timeout) and every save serialised through the same `/config` write chain as the rest of the panel (`default_timeout_seconds` lives in **Dispatch defaults**).
 
+**Custom Tiers (`custom_tiers`)** in the Dispatch card let you define named `{ id, provider, model, preset }` routes (up to 64 entries, case-insensitive unique IDs, per-row route probe) alongside `flash` and `pro`:
+- **Explicit opt-in only:** Routine dispatches stay on `flash`/`pro` (`default_tier`, `tier_policy`, `escalate_on_failure` remain `flash`/`pro` only). Only when explicitly requested should a caller inspect `dsh_worker_config({})` -> `custom_tiers` (`explicit_opt_in: true`) and pass `tier: "<custom_id>"`.
+- **Issue #1 strict pair allow-list & zero-restart hot reload:** Configured `custom_tiers` merge into `allowed_bindings` as exact `(provider, model)` pairs (no cross-slot mixing) and reload dynamically from `~/.config/dsh-crew/config.json` without restarting the MCP server. Unknown `tier` values fail closed immediately at entry with `INVALID_TIER` before any `cwd` lock or Hub cold-start.
+
 ---
 
 ## Architecture
@@ -303,6 +307,7 @@ Exit codes: `0` settled · `1` bad arguments or unreachable Hub · `2` deadline 
   "persistent_session_idle_timeout_minutes": 30,     // Idle TTL (1–1440 min)
   "preset_flash": "default",                         // DSH agent preset for flash
   "preset_pro": "default",                           // DSH agent preset for pro
+  "custom_tiers": [],                                // Custom named tiers [{ id, provider, model, preset }] (explicit opt-in)
   "report_dir": "",                                  // Empty = <cwd>/.dsh-reports/
   "stall_timeout_sec": 180,                          // Silence watchdog in seconds (0 disables)
   "on_approval": "abort",                            // abort | wait on approval/asked

@@ -1153,3 +1153,115 @@ test('the persistent-session modules import no host-realm packages', () => {
     }
   }
 });
+
+// ---------- 15. custom_tiers in persistent sessions (v0.5.0 Wave 2) ----------
+
+test('spawnPersistentSession and startPersistentTurn support custom_tiers and fail closed with INVALID_TIER when unknown or revoked', async () => {
+  const fake = makeCtx();
+  let activeConfig = {
+    preset_flash: 'flash-preset',
+    preset_pro: 'pro-preset',
+    flash_model: 'flash-model',
+    pro_model: 'pro-model',
+    custom_tiers: [
+      { id: 'qwen-coder', provider: 'ollama', model: 'qwen3:32b', preset: 'coder-preset' },
+    ],
+  };
+  const registry = new WorkerRegistry(fake.ctx, { publish() {} }, { reaperIntervalMs: 0 });
+  registry.getConfig = () => activeConfig;
+
+  // Unknown tier on spawnPersistentSession -> 400 INVALID_TIER before creating any session.
+  await assert.rejects(
+    () => registry.spawnPersistentSession({ task: 'bad', cwd: ISOLATED_HOME, tier: 'no-such-tier' }),
+    (err) => err instanceof HubRequestError && err.status === 400 && err.code === 'INVALID_TIER',
+  );
+  assert.equal(registry.persistentSessions.size, 0);
+
+  // Configured custom tier starts a persistent session with its route & preset.
+  const turn1 = await registry.spawnPersistentSession({
+    task: 'first custom turn',
+    cwd: ISOLATED_HOME,
+    tier: 'qwen-coder',
+  });
+  await turn1.promise;
+  assert.equal(turn1.status, 'done');
+  assert.equal(turn1.tier, 'qwen-coder');
+  assert.equal(turn1.provider, 'ollama');
+  assert.equal(turn1.model, 'qwen3:32b');
+  assert.equal(turn1.preset, 'coder-preset');
+  assert.deepEqual(routeOf(fake.log.routes[0]), {
+    provider: 'ollama', model: 'qwen3:32b', reasoningEffort: 'max',
+  });
+
+  // Continuing on an unknown explicit tier fails with 400 INVALID_TIER without mutating the record.
+  const sessionId = turn1.sessionId;
+  const rec = registry.persistentSessions.get(sessionId);
+  await assert.rejects(
+    () => registry.spawnPersistentTurn({ task: 'bad turn', sessionId, tier: 'ghost-tier' }),
+    (err) => err instanceof HubRequestError && err.status === 400 && err.code === 'INVALID_TIER',
+  );
+  assert.equal(rec.tier, 'qwen-coder');
+  assert.equal(rec.turns, 1);
+  assert.equal(rec.status, 'idle');
+
+  // Revoke the custom tier from config.json; continuing the existing session (with omitted tier)
+  // MUST fail closed with 400 INVALID_TIER instead of reusing stale custom tier state.
+  activeConfig = {
+    ...activeConfig,
+    custom_tiers: [],
+  };
+  await assert.rejects(
+    () => registry.spawnPersistentTurn({ task: 'after revoke', sessionId }),
+    (err) => err instanceof HubRequestError && err.status === 400 && err.code === 'INVALID_TIER',
+  );
+  assert.equal(rec.turns, 1);
+  assert.equal(rec.status, 'idle');
+  assert.equal(fake.log.followups.length, 1, 'revoked custom tier must never reach followup');
+});
+
+test('recoverPersistentSessionOnce accepts configured custom_tiers and rejects unknown or revoked tiers with 400 INVALID_TIER', async () => {
+  let resumeCalls = 0;
+  const fake = makeCtx({
+    onResume({ options, buildAgent, setupCtx }) {
+      resumeCalls += 1;
+      const built = buildAgent(
+        { sessionId: options.resumeSessionId, meta: { cwd: ISOLATED_HOME } },
+        { cwd: ISOLATED_HOME, agentPreset: 'coder-preset' },
+        [{ type: 'turn/end', data: { reason: { kind: 'completed' } } }],
+      );
+      return options.setup(setupCtx(built)).then(() => {
+        fake.log.creates.push(built.record);
+        return { agent: built.agent, async dispose() {} };
+      });
+    },
+  });
+  let activeConfig = {
+    flash_model: 'flash-model',
+    pro_model: 'pro-model',
+    custom_tiers: [
+      { id: 'qwen-coder', provider: 'ollama', model: 'qwen3:32b', preset: 'coder-preset' },
+    ],
+  };
+  const registry = new WorkerRegistry(fake.ctx, { publish() {} }, { reaperIntervalMs: 0 });
+  registry.getConfig = () => activeConfig;
+
+  const rec = await registry.recoverPersistentSessionOnce('session-custom-resume', {
+    cwd: ISOLATED_HOME,
+    tier: 'qwen-coder',
+  });
+  assert.equal(rec.tier, 'qwen-coder');
+  assert.equal(rec.provider, 'ollama');
+  assert.equal(rec.model, 'qwen3:32b');
+  assert.equal(resumeCalls, 1);
+
+  // Revoking the custom tier causes recovery for that tier to fail closed with 400 INVALID_TIER before agents.resume().
+  activeConfig = { ...activeConfig, custom_tiers: [] };
+  await assert.rejects(
+    () => registry.recoverPersistentSessionOnce('session-custom-revoked', {
+      cwd: ISOLATED_HOME,
+      tier: 'qwen-coder',
+    }),
+    (err) => err instanceof HubRequestError && err.status === 400 && err.code === 'INVALID_TIER',
+  );
+  assert.equal(resumeCalls, 1, 'revoked custom tier must fail before agents.resume()');
+});

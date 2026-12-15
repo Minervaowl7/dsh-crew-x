@@ -39,9 +39,11 @@ after(() => {
   if (tmpRoot) rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-test('src/config-store.mjs and src/install/*.mjs maintain strict Realm isolation (node:* + relative only)', () => {
+test('src/config-store.mjs, src/tier-binding.mjs, src/permission-policy.mjs, and src/install/*.mjs maintain strict Realm isolation (node:* + relative only)', () => {
   const files = [
     join(ROOT, 'src', 'config-store.mjs'),
+    join(ROOT, 'src', 'tier-binding.mjs'),
+    join(ROOT, 'src', 'permission-policy.mjs'),
     join(ROOT, 'src', 'install', 'shared.mjs'),
     join(ROOT, 'src', 'install', 'claude.mjs'),
     join(ROOT, 'src', 'install', 'codex.mjs'),
@@ -245,4 +247,95 @@ test('hub GET /_dsh/dsh-crew/config uses config-store and exposes read-only hubU
     encoding: 'utf8',
   });
   assert.equal(res.status, 0, `hub /config test failed:\nstdout: ${res.stdout}\nstderr: ${res.stderr}`);
+});
+
+test('writeGlobalConfig strictly validates custom_tiers with ConfigValidationError and preserves prior disk config on failure', () => {
+  const ctHome = mkdtempSync(join(tmpRoot, 'custom-tiers-strict-'));
+  setHome(ctHome);
+
+  assert.deepEqual(store.GLOBAL_CONFIG_DEFAULTS.custom_tiers, []);
+
+  const valid = store.writeGlobalConfig({
+    custom_tiers: [
+      { id: '  Qwen3.5:local/8b-fast  ', provider: '  ollama  ', model: '  qwen3:8b  ', preset: '' },
+      { id: 'coder-pro', provider: 'openrouter', model: 'deepseek/r1', preset: '  deep-coder  ' },
+    ],
+  });
+  assert.deepEqual(valid.custom_tiers, [
+    { id: 'Qwen3.5:local/8b-fast', provider: 'ollama', model: 'qwen3:8b', preset: 'default' },
+    { id: 'coder-pro', provider: 'openrouter', model: 'deepseek/r1', preset: 'deep-coder' },
+  ]);
+  assert.deepEqual(store.readGlobalConfig().custom_tiers, valid.custom_tiers);
+
+  const invalidPatches = [
+    null,
+    'not-an-array',
+    { id: 'x' },
+    Array.from({ length: 65 }, (_, i) => ({ id: `t-${i}`, provider: 'p', model: 'm', preset: 'default' })),
+    [{ id: 'Flash', provider: 'p', model: 'm', preset: 'default' }],
+    [{ id: 'PRO', provider: 'p', model: 'm', preset: 'default' }],
+    [
+      { id: 'Qwen3', provider: 'p1', model: 'm1', preset: 'default' },
+      { id: 'qwen3', provider: 'p2', model: 'm2', preset: 'default' },
+    ],
+    [{ id: 'bad id', provider: 'p', model: 'm', preset: 'default' }],
+    [{ id: 'bad\u0000id', provider: 'p', model: 'm', preset: 'default' }],
+    [{ id: 'x'.repeat(129), provider: 'p', model: 'm', preset: 'default' }],
+    [{ id: 'ok', provider: 'p\u0000x', model: 'm', preset: 'default' }],
+    [{ id: 'ok', provider: 'p', model: '   ', preset: 'default' }],
+    [{ id: 'ok', provider: 'p', model: 'm', preset: 'bad\u0007preset' }],
+  ];
+
+  for (const bad of invalidPatches) {
+    assert.throws(
+      () => store.writeGlobalConfig({ custom_tiers: bad }),
+      (err) => err instanceof store.ConfigValidationError && err.code === 'INVALID_CONFIG',
+      `expected ConfigValidationError for ${JSON.stringify(bad)?.slice(0, 80)}`,
+    );
+  }
+
+  // Failed writes must not clobber the last valid config on disk.
+  assert.deepEqual(store.readGlobalConfig().custom_tiers, valid.custom_tiers);
+});
+
+test('readGlobalConfig leniently normalizes corrupted, reserved, duplicate, and >64 custom_tiers from disk', () => {
+  const ctReadHome = mkdtempSync(join(tmpRoot, 'custom-tiers-lenient-'));
+  setHome(ctReadHome);
+  mkdirSync(store.getConfigDir(), { recursive: true });
+
+  // Non-array custom_tiers falls back to []
+  writeFileSync(store.getGlobalConfigFile(), JSON.stringify({ custom_tiers: { broken: true } }), 'utf8');
+  assert.deepEqual(store.readGlobalConfig().custom_tiers, []);
+
+  // Mixed valid + invalid + reserved + control-char + case-insensitive duplicate entries
+  const dirty = [
+    null,
+    42,
+    { id: 'flash', provider: 'evil', model: 'evil', preset: 'default' },
+    { id: 'PRO', provider: 'evil', model: 'evil', preset: 'default' },
+    { id: 'bad\u0000', provider: 'p', model: 'm', preset: 'default' },
+    { id: 'has space', provider: 'p', model: 'm', preset: 'default' },
+    { id: 'x'.repeat(129), provider: 'p', model: 'm', preset: 'default' },
+    { id: 'Qwen3', provider: 'ollama', model: 'qwen3:8b' },
+    { id: 'qwen3', provider: 'other', model: 'other-m', preset: 'custom' },
+    { id: 'ok-2', provider: 'p2', model: 'm2', preset: '  fast  ' },
+  ];
+  writeFileSync(store.getGlobalConfigFile(), JSON.stringify({ custom_tiers: dirty }), 'utf8');
+  assert.deepEqual(store.readGlobalConfig().custom_tiers, [
+    { id: 'Qwen3', provider: 'ollama', model: 'qwen3:8b', preset: 'default' },
+    { id: 'ok-2', provider: 'p2', model: 'm2', preset: 'fast' },
+  ]);
+
+  // >64 valid entries are capped at 64 without throwing
+  const seventy = Array.from({ length: 70 }, (_, i) => ({
+    id: `tier-${i}`,
+    provider: 'p',
+    model: `m-${i}`,
+    preset: 'default',
+  }));
+  writeFileSync(store.getGlobalConfigFile(), JSON.stringify({ custom_tiers: seventy }), 'utf8');
+  const readCapped = store.readGlobalConfig().custom_tiers;
+  assert.equal(readCapped.length, 64);
+  assert.equal(readCapped[0].id, 'tier-0');
+  assert.equal(readCapped[63].id, 'tier-63');
 });

@@ -2,7 +2,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { Copy } from '../copy';
 import { TIMEOUT_MAX, TIMEOUT_MIN, type CrewConfigState } from '../hooks/useCrewConfig';
 import { S } from '../styles';
-import type { DefaultEffort, DefaultTier, TierPolicy } from '../types';
+import type { CrewConfig, CustomTierConfig, DefaultEffort, DefaultTier, TierPolicy } from '../types';
 import {
   formatProbeOutcome,
   modelSelectOptions,
@@ -13,6 +13,7 @@ import {
   type TierProbeState,
 } from '../tier-binding-view';
 import { CustomSelect, type SelectOption } from './CustomSelect';
+import { CustomTiersSection } from './CustomTiersSection';
 import { CardBlock } from './SettingsPrimitives';
 
 export function DispatchCard({
@@ -33,6 +34,9 @@ export function DispatchCard({
   commitTierCustomModel,
   cancelTierCustomModel,
   runTierProbe,
+  saveCustomTiers,
+  runCustomTierProbe,
+  clearCustomTierProbe,
 }: {
   copy: Copy;
   cfg: CrewConfigState;
@@ -45,12 +49,17 @@ export function DispatchCard({
   setTierModelInput: Dispatch<SetStateAction<{ id: number; tier: TierName; value: string } | null>>;
   tierModelEditIdRef: MutableRefObject<number>;
   cancelledEditIdRef: MutableRefObject<number | null>;
-  tierProbe: Record<TierName, TierProbeState | null>;
+  tierProbe: Record<string, TierProbeState>;
   onTierProviderChange: (tier: TierName, nextProvider: string) => void;
   onTierModelChange: (tier: TierName, nextModel: string) => void;
   commitTierCustomModel: (expectedId?: number) => void;
   cancelTierCustomModel: (id?: number) => void;
   runTierProbe: (tier: TierName) => void;
+  saveCustomTiers: (
+    nextCustomTiers: CustomTierConfig[],
+  ) => Promise<{ ok: true; config?: CrewConfig } | { ok: false; error: string }>;
+  runCustomTierProbe: (rowKey: string, binding: { provider: string; model: string }) => void;
+  clearCustomTierProbe: (rowKey: string) => void;
 }) {
   const {
     config,
@@ -227,6 +236,16 @@ export function DispatchCard({
               );
             })}
           </div>
+          <CustomTiersSection
+            copy={copy}
+            customTiers={config.custom_tiers ?? []}
+            presetOptions={presetOptions}
+            providerCatalog={providerCatalog}
+            tierProbe={tierProbe}
+            saveCustomTiers={saveCustomTiers}
+            runCustomTierProbe={runCustomTierProbe}
+            clearCustomTierProbe={clearCustomTierProbe}
+          />
         </>
       )}
     />
