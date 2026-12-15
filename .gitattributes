@@ -1,2 +1,8 @@
 lib/server.mjs text eol=lf linguist-generated=true
 lib/client.js text eol=lf linguist-generated=true
+templates/** text eol=lf
+agents/** text eol=lf
+agy/** text eol=lf
+codex/** text eol=lf
+commands/** text eol=lf
+grok/** text eol=lf
