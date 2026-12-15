@@ -12,9 +12,16 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // is gone) while still reading as "granted" to a user looking at the config.
 export const LEGACY_MCP_TOOLS = ['dsh_run_worker', 'dsh_spawn_worker'];
 
+let backupSeq = 0;
+
 export function backup(file) {
   if (existsSync(file)) {
-    const bak = `${file}.dsh-crew-backup-${Date.now()}`;
+    const stamp = Date.now();
+    let bak = `${file}.dsh-crew-backup-${stamp}`;
+    while (existsSync(bak)) {
+      backupSeq += 1;
+      bak = `${file}.dsh-crew-backup-${stamp}-${backupSeq}`;
+    }
     copyFileSync(file, bak);
     return bak;
   }
