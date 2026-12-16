@@ -21,10 +21,10 @@
 //   - Advisory: allow_concurrent_cwd: true skips acquisition entirely
 //     (read-only fan-out over one repo is legitimate).
 //   - Released on every terminal path (done / failed / cancelled / timeout)
-//     through the job settle hooks: jobs.mjs startJob finally (standalone)
-//     and cli-workers settle (CLI). Hub jobs have no settle callback on the
-//     client, so their locks are released when a settled state is observed
-//     (hub.get after wait, dsh_worker_status purge, stale-check on acquire).
+//     through the job settle hooks: cli-workers settle (CLI). Hub jobs have
+//     no settle callback on the client, so their locks are released when a
+//     settled state is observed (hub.get after wait, dsh_worker_status purge,
+//     stale-check on acquire).
 
 import { resolve } from 'node:path';
 import { realpathSync } from 'node:fs';

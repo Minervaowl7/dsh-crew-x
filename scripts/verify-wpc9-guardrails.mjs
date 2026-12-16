@@ -8,7 +8,7 @@
 // deliberately NOT run.
 //
 // Phases:
-//   A: adapter-level unit checks (origin-guard + cwd-lock + startJob refusal)
+//   A: adapter-level unit checks (origin-guard + cwd-lock + retired startJob)
 //   B: end-to-end through the bundled server with a fake agy:
 //        B1 depth-exceeded refusal, B2 loop refusal, B3 dispatch + origin
 //        record + env propagation, B4 concurrent reject + holder info +
@@ -219,19 +219,19 @@ check(DEFAULT_ORIGIN_DEPTH_LIMIT === 3, 'A0 depth limit default is 3', 'DEFAULT_
   rmSync(alias, { recursive: true, force: true });
 }
 
-// A7: standalone startJob refuses under a held lock — before any SDK/key/runtime work
+// A7: v0.6.0 retired the standalone startJob runtime — the local job registry
+// in src/jobs.mjs is view/wait/cancel only, so no dispatch path can launch a
+// local DSH runtime under a held lock any more.
 {
   process.env.HOME = FAKE_HOME;
-  process.env.DEEPSEEK_API_KEY = 'wpc9-dummy-key'; // never read: refusal fires first
   const jobsMod = await import('../src/jobs.mjs');
+  check(typeof jobsMod.startJob === 'undefined', 'A7 standalone startJob runtime is retired from src/jobs.mjs');
   const startedAt = new Date().toISOString();
-  const lk = acquireCwdLock({ cwd: dirB, jobId: 'job-holder', backend: 'standalone', mode: 'standalone', startedAt });
+  const lk = acquireCwdLock({ cwd: dirB, jobId: 'job-holder', backend: 'hub', mode: 'hub', startedAt });
   let err = null;
-  try { await jobsMod.startJob({ task: 'must never run', cwd: dirB, source: 'verify' }); } catch (e) { err = e; }
-  const refused = err instanceof CwdLockError;
-  check(refused, 'A7 standalone startJob refused before any runtime launch', err?.message);
-  if (!refused) { console.error('A7: guard did not fire — a real runtime may have launched; aborting.'); process.exit(1); }
-  check(err?.message.includes('job-holder'), 'A7 standalone refusal names the holder');
+  try { acquireCwdLock({ cwd: dirB, jobId: 'job-second', backend: 'agy', mode: 'cli', startedAt }); } catch (e) { err = e; }
+  check(err instanceof CwdLockError, 'A7 a held lock still refuses a second writer', err?.message);
+  check(err?.message.includes('job-holder'), 'A7 refusal names the holder');
   check(jobsMod.listJobs().length === 0, 'A7 no phantom job registered after refusal');
   lk.release();
 }

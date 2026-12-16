@@ -35,7 +35,7 @@ const {
 } = await import('../src/permission-policy.mjs');
 const { WorkerRegistry } = await import('../src/hub/index.mjs');
 const { createHubClient } = await import('../src/hub-client.mjs');
-const { startJob, jobView, publishStatus } = await import('../src/jobs.mjs');
+const { registerJob, jobView, publishStatus } = await import('../src/jobs.mjs');
 
 after(() => {
   if (ORIG_HOME === undefined) delete process.env.HOME;
@@ -484,58 +484,49 @@ test('hub mode refuses allow_concurrent_cwd conflicts and maxPermission escalati
   assert.equal(createCalls, 0);
 });
 
-// ---------- 4. Standalone Mode (jobs.mjs) ----------
+// ---------- 4. Local CLI job registry (jobs.mjs) ----------
 
-test('standalone startJob injects DSH_SANDBOX_MODE and DSH_CREW_MAX_PERMISSION and exposes view/status fields', async () => {
-  const launches = [];
-  class FakeHarness {
-    constructor(opts) {
-      this.opts = opts;
-      launches.push(opts);
-    }
-    async run() {
-      return {
-        finalResponse: 'standalone ok',
-        events: [{ type: 'turn/end', data: { reason: { kind: 'completed' } } }],
-      };
-    }
-    async close() {}
-  }
-
-  const job = await startJob({
-    task: 'read files',
+test('a registered CLI job exposes view/status fields through jobView and publishStatus', async () => {
+  // v0.6.0 retired startJob: src/jobs.mjs is now a pure registry for external
+  // CLI jobs (registered by cli-workers.mjs). Its view/status mirror must still
+  // expose the permission/preset fields for those rows.
+  const cliJob = registerJob({
+    id: 'cli-registry-test-1',
     tier: 'flash',
+    model: 'cli-model',
+    provider: 'cli-provider',
+    effort: 'high',
+    task: 'read files',
+    source: 'test',
     cwd: ISOLATED_HOME,
-    allowConcurrentCwd: true,
-    preset: 'custom-standalone',
-    _deps: { DeepSeekHarness: FakeHarness, env: {}, dotEnv: {} },
+    status: 'done',
+    turn: 1,
+    step: 2,
+    currentTool: null,
+    toolCalls: 3,
+    tokens: { input: 1, output: 2, reasoning: 0 },
+    startedAt: new Date().toISOString(),
+    endedAt: new Date().toISOString(),
+    backend: 'agy',
+    profile: 'agy',
+    permission: 'read-only',
+    effective_sandbox_mode: 'read-only',
+    preset: 'custom-cli',
+    result: 'cli ok',
+    error: null,
+    stopReason: 'completed',
+    waiters: [],
   });
-  await job.promise;
 
-  assert.equal(launches.length, 1);
-  assert.equal(launches[0].launch.env.DSH_SANDBOX_MODE, 'read-only');
-  assert.equal(launches[0].launch.env[MAX_PERMISSION_ENV], 'read-only');
-
-  const view = jobView(job, { withResult: true });
+  const view = jobView(cliJob, { withResult: true });
   assert.equal(view.status, 'done');
+  assert.equal(view.backend, 'agy');
+  assert.equal(view.profile, 'agy');
+  assert.equal(view.mode, 'cli');
   assert.equal(view.permission, 'read-only');
   assert.equal(view.effective_sandbox_mode, 'read-only');
-  assert.equal(view.preset, 'custom-standalone');
+  assert.equal(view.preset, 'custom-cli');
   assert.equal(view.permission_warning, undefined);
-
-  // Full access sets danger-full-access and permission_warning in jobView + shard
-  const fullJob = await startJob({
-    task: 'dangerous op',
-    tier: 'pro',
-    cwd: ISOLATED_HOME,
-    permission: 'full-access',
-    _deps: { DeepSeekHarness: FakeHarness, env: {}, dotEnv: {} },
-  });
-  await fullJob.promise;
-  assert.equal(launches[1].launch.env.DSH_SANDBOX_MODE, 'danger-full-access');
-  assert.equal(launches[1].launch.env[MAX_PERMISSION_ENV], 'full-access');
-  const fullView = jobView(fullJob, { withResult: true });
-  assert.equal(fullView.permission_warning, FULL_ACCESS_WARNING);
 
   publishStatus();
   // `--test-isolation=none` loads every test file into ONE process and other
@@ -544,157 +535,21 @@ test('standalone startJob injects DSH_SANDBOX_MODE and DSH_CREW_MAX_PERMISSION a
   const { homedir } = await import('node:os');
   const shardPath = join(homedir(), '.config', 'dsh-crew', 'status.d', `mcp-${process.pid}.json`);
   const shard = JSON.parse(readFileSync(shardPath, 'utf8'));
-  const shardFull = shard.jobs.find((j) => j.id === fullJob.id);
-  assert.equal(shardFull.permission, 'full-access');
-  assert.equal(shardFull.effective_sandbox_mode, 'danger-full-access');
-  assert.equal(shardFull.permission_warning, FULL_ACCESS_WARNING);
+  const shardJob = shard.jobs.find((j) => j.id === 'cli-registry-test-1');
+  assert.ok(shardJob, 'the registered CLI job must be mirrored to the status shard');
+  assert.equal(shardJob.mode, 'cli');
+  assert.equal(shardJob.permission, 'read-only');
+  assert.equal(shardJob.effective_sandbox_mode, 'read-only');
 
-  // Snake-case allow_concurrent_cwd alone must allow concurrent read-only dispatches on same cwd.
-  let releaseFirst;
-  const gate = new Promise((r) => { releaseFirst = r; });
-  class BlockingReadOnlyHarness {
-    async run() {
-      await gate;
-      return { finalResponse: 'concurrent ok', events: [{ type: 'turn/end', data: { reason: { kind: 'completed' } } }] };
-    }
-    async close() {}
-  }
-  const c1 = await startJob({
-    task: 'read 1',
-    cwd: ISOLATED_HOME,
-    allow_concurrent_cwd: true,
-    _deps: { DeepSeekHarness: BlockingReadOnlyHarness, env: {}, dotEnv: {} },
+  // Backend/mode defaults: a minimal record is treated as a CLI job, never standalone.
+  const minimal = jobView({
+    id: 'cli-registry-test-2', tier: 'flash', model: 'm', provider: 'p', effort: null, task: 't', source: 'test',
+    cwd: ISOLATED_HOME, status: 'done', turn: 0, step: 0, currentTool: null, toolCalls: 0,
+    tokens: { input: 0, output: 0, reasoning: 0 }, startedAt: new Date().toISOString(), endedAt: null,
   });
-  const c2 = await startJob({
-    task: 'read 2',
-    cwd: ISOLATED_HOME,
-    allow_concurrent_cwd: true,
-    _deps: { DeepSeekHarness: BlockingReadOnlyHarness, env: {}, dotEnv: {} },
-  });
-  releaseFirst();
-  await Promise.all([c1.promise, c2.promise]);
-  assert.equal(c1.permission, 'read-only');
-  assert.equal(c2.permission, 'read-only');
-});
-
-test('standalone auto degrades to worktree on windows-acl-run exit 127 without escalating to full-access', async () => {
-  const launches = [];
-  const fakeWtDir = join(ISOLATED_HOME, 'wt-standalone');
-  class FakeAclHarness {
-    constructor(opts) {
-      this.opts = opts;
-      launches.push(opts);
-      this.client = launches.length === 1 ? { child: { pid: 99999 } } : undefined;
-    }
-    async run(_task, { onNotification }) {
-      if (launches.length === 1) {
-        onNotification({ method: 'session.event', params: { event: { type: 'step/start', data: { turn: 2, step: 4 } } } });
-        onNotification({ method: 'session.event', params: { event: { type: 'tool/call', data: { name: 'bash' } } } });
-        onNotification({ method: 'session.event', params: { event: { type: 'assistant/message', data: { usage: { inputTokens: 50, outputTokens: 12, reasoningTokens: 3 } } } } });
-        throw new Error('windows-acl-run: SetNamedSecurityInfoW failed (Win32 5), exit code 127');
-      }
-      onNotification({ method: 'session.event', params: { event: { type: 'step/start', data: { turn: 1, step: 1 } } } });
-      onNotification({ method: 'session.event', params: { event: { type: 'tool/call', data: { name: 'write_file' } } } });
-      onNotification({ method: 'session.event', params: { event: { type: 'tool/result', data: { ok: true } } } });
-      onNotification({ method: 'session.event', params: { event: { type: 'assistant/message', data: { usage: { inputTokens: 8, outputTokens: 2, reasoningTokens: 0 } } } } });
-      return {
-        finalResponse: 'ok after worktree',
-        events: [{ type: 'turn/end', data: { reason: { kind: 'completed' } } }],
-      };
-    }
-    async close() {}
-  }
-
-  const job = await startJob({
-    task: 'write file',
-    cwd: ISOLATED_HOME,
-    permission: 'auto',
-    _deps: {
-      DeepSeekHarness: FakeAclHarness,
-      env: {},
-      dotEnv: {},
-      createWorktree: async () => ({ worktreePath: fakeWtDir, repoRoot: ISOLATED_HOME, cwd: fakeWtDir }),
-    },
-  });
-  await job.promise;
-
-  assert.equal(launches.length, 2);
-  assert.equal(launches[0].launch.env.DSH_SANDBOX_MODE, 'workspace-write');
-  assert.equal(launches[1].launch.env.DSH_SANDBOX_MODE, 'workspace-write');
-  assert.equal(launches[1].cwd, fakeWtDir);
-  assert.equal(launches[1].launch.env.DSH_CWD, fakeWtDir);
-
-  const view = jobView(job, { withResult: true });
-  assert.equal(view.status, 'done');
-  assert.equal(view.result, 'ok after worktree');
-  assert.equal(view.pid, null);
-  assert.equal(view.turn, 1);
-  assert.equal(view.step, 1);
-  assert.equal(view.toolCalls, 1);
-  assert.deepEqual(view.tokens, { input: 8, output: 2, reasoning: 0 });
-  assert.equal(view.permission, 'auto');
-  assert.equal(view.effective_sandbox_mode, 'workspace-write');
-  assert.equal(view.worktree_path, fakeWtDir);
-  assert.equal(view.isolation, 'git-worktree');
-  assert.equal(view.degraded_from, 'workspace-write');
-  assert.equal(view.permission_warning, undefined);
-
-  // Verify model prose mentioning ACL strings does NOT trigger worktree degradation.
-  let proseWtCalled = false;
-  class ProseMentionHarness {
-    async run(_task, { onNotification }) {
-      onNotification({
-        method: 'session.event',
-        params: {
-          event: {
-            type: 'assistant/message',
-            data: { message: { content: [{ type: 'text', text: 'SetNamedSecurityInfoW failed (Win32 5) example' }] } },
-          },
-        },
-      });
-      return {
-        finalResponse: 'SetNamedSecurityInfoW failed (Win32 5) and windows-acl-run exit code 127 are documented.',
-        events: [{ type: 'turn/end', data: { reason: { kind: 'completed' } } }],
-      };
-    }
-    async close() {}
-  }
-  const proseJob = await startJob({
-    task: 'explain acl',
-    cwd: ISOLATED_HOME,
-    permission: 'auto',
-    _deps: {
-      DeepSeekHarness: ProseMentionHarness,
-      env: {},
-      dotEnv: {},
-      createWorktree: async () => {
-        proseWtCalled = true;
-        return { worktreePath: fakeWtDir, repoRoot: ISOLATED_HOME, cwd: fakeWtDir };
-      },
-    },
-  });
-  await proseJob.promise;
-  assert.equal(proseWtCalled, false);
-  assert.equal(proseJob.status, 'done');
-  assert.equal(proseJob.worktree_path, null);
-
-  // Verify workspace-write (non-auto) does NOT degrade on ACL failure.
-  const writeLaunches = [];
-  class FailingWriteHarness {
-    constructor(opts) { writeLaunches.push(opts); }
-    async run() { throw new Error('SetNamedSecurityInfoW failed (Win32 5)'); }
-    async close() {}
-  }
-  const wwJob = await startJob({
-    task: 'fail directly',
-    cwd: ISOLATED_HOME,
-    permission: 'workspace-write',
-    _deps: { DeepSeekHarness: FailingWriteHarness, env: {}, dotEnv: {} },
-  });
-  await wwJob.promise;
-  assert.equal(writeLaunches.length, 1);
-  assert.equal(wwJob.status, 'failed');
-  assert.equal(wwJob.worktree_path, null);
+  assert.equal(minimal.backend, 'cli');
+  assert.equal(minimal.profile, null);
+  assert.equal(minimal.mode, 'cli');
 });
 
 // ---------- 5. Hub Client & MCP Server End-to-End Wiring ----------
@@ -802,7 +657,7 @@ test('MCP server exposes permission & preset schemas and enforces ceiling/concur
     assert.equal(tools.size, 7);
 
     // dsh_worker_config reports max_permission from DSH_CREW_MAX_PERMISSION
-    await request('tools/call', { name: 'dsh_worker_config', arguments: { mode: 'standalone' } });
+    await request('tools/call', { name: 'dsh_worker_config', arguments: { mode: 'auto' } });
     const cfgRes = await request('tools/call', { name: 'dsh_worker_config', arguments: {} });
     const cfgPayload = JSON.parse(cfgRes.result.content[0].text);
     assert.equal(cfgPayload.max_permission, 'read-only');
@@ -834,12 +689,13 @@ test('server dispatches always cap child maxPermission to perm.childMaxPermissio
     readFileSync(join(ROOT, 'src', 'mcp', 'swarm-dispatch.mjs'), 'utf8'),
     readFileSync(join(ROOT, 'src', 'mcp', 'hub-router.mjs'), 'utf8'),
   ].join('\n');
-  // All Hub single/batch and Standalone dispatch sites consume one shared
+  // All Hub single/batch and local CLI dispatch sites consume one shared
   // payload/adapter; that shared construction must cap the child permission.
   assert.ok(serverSource.includes('maxPermission: perm.childMaxPermission'));
   assert.ok(serverSource.includes('client.spawnBatch(prepared.map((item) => hubPayload(item)))'));
   assert.ok(serverSource.includes('client.spawn(hubPayload(item))'));
   assert.ok(serverSource.includes('const startLocalJob = async (item) =>'));
+  assert.equal(serverSource.includes('startJob('), false, 'standalone startJob must be gone from the dispatch path');
 
   let receivedPayload = null;
   const hubServer = http.createServer(async (req, res) => {
