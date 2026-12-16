@@ -195,16 +195,14 @@ export function createHubRouter({ getConfig }) {
 
   /**
    * Choose the hub (if any) a dispatch runs on, honouring `hub_target` /
-   * `hub_auto_start` / the session's `mode`.
+   * `hub_auto_start`. Returns the resolved route, or null when no hub is
+   * reachable — for BOTH modes: swarm-dispatch fails closed with the structured
+   * `HUB_UNAVAILABLE` refusal uniformly (standalone execution was retired in
+   * v0.6.0, so there is no local fallback to return null for).
    */
   async function resolveDispatchHub(persistentSessionId, sessionPinned) {
-    const config = getConfig();
-    if (config.mode === 'standalone') return null;
     if (sessionPinned) return getSessionRoute(persistentSessionId);
     const resolved = await resolveTarget(true);
-    if (config.mode === 'hub' && !resolved) {
-      throw new Error('session mode is "hub" but no DSH hub is reachable');
-    }
     return resolved;
   }
 
@@ -279,7 +277,7 @@ export function createHubRouter({ getConfig }) {
       }
     }
 
-    if (holder.mode === 'standalone' || holder.mode === 'cli') {
+    if (holder.mode === 'cli') {
       if (!holder.jobId) return false;
       const job = getJob(holder.jobId);
       if (!job || job.status !== 'running') return true;
@@ -416,7 +414,7 @@ export function createHubRouter({ getConfig }) {
 
     for (const j of remoteJobs) attachOrigin(j, j.id);
     for (const l of getCwdLocks()) {
-      if (l.holder.mode !== 'standalone' && l.holder.mode !== 'cli') continue;
+      if (l.holder.mode !== 'cli') continue;
       const j = getJob(l.holder.jobId);
       if (!j || j.status !== 'running' || (j.pid && !procAlive(j.pid))) releaseCwdLockByJobId(l.holder.jobId);
     }

@@ -149,6 +149,9 @@ export function readGlobalConfig() {
   const raw = readJson(getGlobalConfigFile(), {});
   const parsed = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const merged = { ...GLOBAL_CONFIG_DEFAULTS, ...parsed };
+  // v0.6.0 retired standalone execution: a legacy config.json still on disk
+  // with mode: 'standalone' is normalized to 'auto' so old installs keep working.
+  if (String(merged.mode) === 'standalone') merged.mode = 'auto';
   merged.custom_tiers = normalizeCustomTiers(merged.custom_tiers);
   return merged;
 }
@@ -169,6 +172,8 @@ export function writeGlobalConfig(patch) {
   if (validatedCustomTiers !== undefined) {
     next.custom_tiers = validatedCustomTiers;
   }
+  // v0.6.0 retired standalone execution: never persist the retired mode.
+  if (String(next.mode) === 'standalone') next.mode = 'auto';
   writeFileSync(getGlobalConfigFile(), JSON.stringify(next, null, 2) + '\n');
   return next;
 }

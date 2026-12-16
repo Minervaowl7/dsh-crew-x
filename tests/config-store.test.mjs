@@ -82,6 +82,34 @@ test('readJson and readGlobalConfig strip leading UTF-8 BOM (\\uFEFF)', () => {
   assert.equal(cfg.hub_target, store.GLOBAL_CONFIG_DEFAULTS.hub_target);
 });
 
+test('legacy mode: standalone on disk is normalized to auto on read and write', () => {
+  const legacyHome = mkdtempSync(join(tmpRoot, 'legacy-standalone-'));
+  setHome(legacyHome);
+  mkdirSync(store.getConfigDir(), { recursive: true });
+
+  // Legacy config.json with mode: 'standalone' (no BOM) -> read normalizes.
+  writeFileSync(store.getGlobalConfigFile(), JSON.stringify({ default_tier: 'pro', mode: 'standalone' }), 'utf8');
+  const readPlain = store.readGlobalConfig();
+  assert.equal(readPlain.mode, 'auto');
+  assert.equal(readPlain.default_tier, 'pro');
+
+  // Same with a UTF-8 BOM prefix -> BOM stripping + normalization both apply.
+  writeFileSync(store.getGlobalConfigFile(), '\uFEFF' + JSON.stringify({ default_tier: 'pro', mode: 'standalone' }), 'utf8');
+  const readBom = store.readGlobalConfig();
+  assert.equal(readBom.mode, 'auto');
+  assert.equal(readBom.default_tier, 'pro');
+
+  // Writing mode: 'standalone' normalizes before persisting.
+  const written = store.writeGlobalConfig({ mode: 'standalone' });
+  assert.equal(written.mode, 'auto');
+  const onDisk = JSON.parse(readFileSync(store.getGlobalConfigFile(), 'utf8'));
+  assert.equal(onDisk.mode, 'auto');
+  // A valid mode still round-trips unchanged.
+  const hubWritten = store.writeGlobalConfig({ mode: 'hub' });
+  assert.equal(hubWritten.mode, 'hub');
+  assert.equal(store.readGlobalConfig().mode, 'hub');
+});
+
 test('GLOBAL_CONFIG_DEFAULTS, readGlobalConfig, and writeGlobalConfig round-trip and whitelist keys', () => {
   const freshHome = mkdtempSync(join(tmpRoot, 'roundtrip-'));
   setHome(freshHome);
