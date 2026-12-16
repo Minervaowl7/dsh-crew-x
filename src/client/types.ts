@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 export type DefaultTier = 'flash' | 'pro';
 export type DefaultEffort = 'off' | 'high' | 'max';
-export type ExecutionMode = 'auto' | 'hub' | 'standalone';
+export type ExecutionMode = 'auto' | 'hub';
 export type TierPolicy = 'auto' | 'flash-only' | 'pro-only';
 export type HubTarget = 'auto' | 'desktop' | 'web';
 

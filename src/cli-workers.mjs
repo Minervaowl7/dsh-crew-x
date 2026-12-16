@@ -42,7 +42,7 @@ import { ORIGIN_CHAIN_ENV, ORIGIN_DEPTH_ENV } from './origin-guard.mjs';
 /** @typedef {import('./types.d.ts').OriginInfo} OriginInfo */
 
 export const STALL_SECONDS = 120;
-export const DEFAULT_TIMEOUT_MS = 1_800_000; // matches standalone spawn default
+export const DEFAULT_TIMEOUT_MS = 1_800_000; // matches DSH dispatch default
 const SIGKILL_GRACE_MS = 2_000;
 const PUBLISH_MIN_INTERVAL_MS = 2_000;
 const RAW_LINE_CAP = 300; // bounded memory: keep the last N stream lines for debugging
@@ -363,8 +363,7 @@ export async function startCliJob({ worker, task, cwd, timeoutMs = DEFAULT_TIMEO
   // signals the whole group. WPC14: the panel/proc-kill endpoint reads this
   // from job views and shard mirrors to offer killing an orphaned worker.
   job.pgid = child.pid;
-  // cancelJob() in jobs.mjs calls job.harness.close() — same interface as the
-  // standalone DSH harness.
+  // cancelJob() in jobs.mjs calls job.harness.close() — uniform close handle.
   job.harness = { child, close: async () => killGroup(child) };
 
   job._timer = setTimeout(() => {

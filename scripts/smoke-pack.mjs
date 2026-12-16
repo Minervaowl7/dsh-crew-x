@@ -20,7 +20,7 @@
 // optional peers (peerOptional) when they fit, and the exact rc.6 pins
 // ERESOLVE against the rc.8 tree (dsh-llm rc.6 vs dsh-session rc.8).
 // The fix that actually installs: NO @deepseek-ai/* in peerDependencies at
-// all; the host stack is documented in the inert dshHostRuntime field.
+// all (v0.6.0 also dropped dshHostRuntime and the standalone SDK entirely).
 // The \`dsh plugin add\` path never hit any of this because the DSH host
 // provides those packages itself - which is why two releases shipped
 // without anyone noticing. Installing the packed tarball is now part of
@@ -48,29 +48,6 @@ const EXPECTED_TOOLS = [
   'dsh_worker_result',
   'dsh_worker_cancel',
   'dsh_session_close',
-].sort();
-
-const HOST_RUNTIME_PACKAGES = [
-  '@deepseek-ai/dsh-agent',
-  '@deepseek-ai/dsh-agent-presets',
-  '@deepseek-ai/dsh-agent-spine-demo',
-  '@deepseek-ai/dsh-bash-local',
-  '@deepseek-ai/dsh-compaction-basic',
-  '@deepseek-ai/dsh-fs-local',
-  '@deepseek-ai/dsh-fs-observation-policy',
-  '@deepseek-ai/dsh-llm',
-  '@deepseek-ai/dsh-llm-deepseek',
-  '@deepseek-ai/dsh-sandbox-local',
-  '@deepseek-ai/dsh-sandbox-policy',
-  '@deepseek-ai/dsh-sdk-client',
-  '@deepseek-ai/dsh-sdk-jsonrpc-demo',
-  '@deepseek-ai/dsh-sdk-jsonrpc-server',
-  '@deepseek-ai/dsh-session',
-  '@deepseek-ai/dsh-session-persistence-jsonl',
-  '@deepseek-ai/dsh-subprocess-local',
-  '@deepseek-ai/dsh-token-meter',
-  '@deepseek-ai/dsh-tool-fs',
-  '@deepseek-ai/dsh-tool-todo',
 ].sort();
 
 const tempDirs = [];
@@ -230,20 +207,21 @@ console.log('[smoke:pack] node_modules/@deepseek-ai absent. top level: ' + readd
 // optional ones included when they can be placed - so the only shape that
 // keeps a plain npm install clean AND @deepseek-ai/*-free is to have no
 // @deepseek-ai/* in peerDependencies at all (the 0.1.0-rc.3 fix for issue
-// #3). The host-runtime stack is documented in the inert dshHostRuntime
-// field instead, and that list is asserted here too.
+// #3). v0.6.0 retired standalone execution: the package no longer declares
+// ANY @deepseek-ai/* dependency at all (dshHostRuntime is gone too).
 const installedPkg = JSON.parse(readFileSync(join(installDir, 'node_modules', PKG_NAME, 'package.json'), 'utf8'));
-for (const name of Object.keys(installedPkg.peerDependencies || {})) {
-  if (name.startsWith('@deepseek-ai/')) {
-    fail('peer ' + name + ' is still in peerDependencies - @deepseek-ai/* must be host runtime only (see dshHostRuntime)');
+for (const field of ['peerDependencies', 'dependencies', 'devDependencies']) {
+  const deps = installedPkg[field] || {};
+  for (const name of Object.keys(deps)) {
+    if (name.startsWith('@deepseek-ai/')) {
+      fail(name + ' is still in ' + field + ' - @deepseek-ai/* must not be declared by the package (the DSH host provides them)');
+    }
   }
 }
-const hostRuntime = installedPkg.dshHostRuntime || {};
-for (const name of HOST_RUNTIME_PACKAGES) {
-  if (!hostRuntime[name]) fail('dshHostRuntime is missing ' + name + ' - keep the host-runtime list in sync with worker.cordis.yml / the DSH host profile');
+if (installedPkg.dshHostRuntime !== undefined) {
+  fail('dshHostRuntime is still present in package.json - standalone dispatch was retired in v0.6.0');
 }
-console.log('[smoke:pack] package.json guard OK: 0 @deepseek-ai/* peers; all ' +
-  HOST_RUNTIME_PACKAGES.length + ' host-runtime packages documented in dshHostRuntime; version=' + installedPkg.version);
+console.log('[smoke:pack] package.json guard OK: 0 @deepseek-ai/* in peer/dependencies/devDependencies, no dshHostRuntime; version=' + installedPkg.version);
 
 // ---------------------------------------------------------------------------
 // 4+5. Both server entry points must serve the full roster. src/ needs the

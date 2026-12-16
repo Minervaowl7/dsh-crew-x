@@ -202,8 +202,8 @@
     <line x1="135" y1="-20" x2="135" y2="-2" stroke="#facc15" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-a-zh-dark)" />
     <rect width="618" height="58" rx="10" fill="#1e1812" stroke="#854d0e" stroke-width="1.2" />
     <rect x="14" y="17" width="124" height="24" rx="6" fill="#422006" />
-    <text x="76" y="33" text-anchor="middle" class="col-tag" fill="#fde047">离线回退链路</text>
-    <text x="154" y="26" class="node-title" fill="#fef08a">Standalone SDK 与外部 CLI 派发（仅一次性模式）</text>
-    <text x="154" y="44" class="node-sub" fill="#facc15">Hub 离线时自动回退 dsh-jsonrpc-agent (worker.cordis.yml)  ·  或显式指定 worker="agy" | "grok"</text>
+    <text x="76" y="33" text-anchor="middle" class="col-tag" fill="#fde047">外部 CLI / 兜底</text>
+    <text x="154" y="26" class="node-title" fill="#fef08a">外部 CLI 派发与无 Hub 失败关闭守卫</text>
+    <text x="154" y="44" class="node-sub" fill="#facc15">无可达 Hub 时以 HUB_UNAVAILABLE 失败关闭（已退役 standalone） ·  或显式 worker="agy" | "grok"</text>
   </g>
 </svg>

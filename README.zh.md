@@ -16,14 +16,14 @@
   <a href="https://www.npmjs.com/package/dsh-crew-x"><img src="https://img.shields.io/npm/v/dsh-crew-x?style=flat&color=7c3aed&label=npm" alt="npm version" /></a>
   <a href="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/releases"><img src="https://img.shields.io/github/v/release/xiaobaijiadepugongyingpai-coder/dsh-crew-x?include_prereleases&style=flat&color=2563eb&label=release" alt="GitHub Release" /></a>
   <a href="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/actions/workflows/ci.yml"><img src="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A518-1e1b4b?style=flat" alt="Node.js >= 18" /></a>
-  <a href="#快速上手"><img src="https://img.shields.io/badge/DSH-0.1.0--rc.6_~_0.2.2--rc.5-0ea5e9?style=flat" alt="DSH 最高实测适配 0.2.2-rc.5（暂不支持 0.3.0-rc.2）" /></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%5E24.22.3_%7C%7C_%3E%3D26.13.1-1e1b4b?style=flat" alt="Node.js ^24.22.3 || >=26.13.1" /></a>
+  <a href="#快速上手"><img src="https://img.shields.io/badge/DSH-0.3.0--rc.3_~_0.3.x-0ea5e9?style=flat" alt="DSH 0.3.0-rc.3 ~ 0.3.x" /></a>
   <a href="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-059669?style=flat" alt="License: MIT" /></a>
   <a href="https://github.com/ZSeven-W/dsh-crew"><img src="https://img.shields.io/badge/Fork-ZSeven--W%2Fdsh--crew-475569?style=flat" alt="Forked from ZSeven-W/dsh-crew" /></a>
 </p>
 
 <p align="center">
-  <a href="#v050-核心亮点">版本亮点</a> &nbsp;·&nbsp;
+  <a href="#v060-核心亮点">版本亮点</a> &nbsp;·&nbsp;
   <a href="#认识一下-crew">认识 Crew</a> &nbsp;·&nbsp;
   <a href="#快速上手">快速上手</a> &nbsp;·&nbsp;
   <a href="#可视化控制面板与实机演示">控制面板与演示</a> &nbsp;·&nbsp;
@@ -36,13 +36,13 @@
 
 ---
 
-## v0.5.0 核心亮点
+## v0.6.0 核心亮点
 
 > [!TIP]
-> **`v0.5.0` 在 `v0.4.0` 托管无头 Web Hub 与 `v0.4.1` 严格类型模块化重构之上，正式带来命名自定义档位（`custom_tiers`）：**
-> - **自定义模型档位（`custom_tiers`）**：在 `flash` / `pro` 之外注册最多 64 个显式按需启用的 `{ id, provider, model, preset }` 命名路由（如 `minimax-m4`、`glm-5.4`、`kimi-k3.1-pro`），支持逐行无副作用 tool-call 探针、Issue #1 严格配对白名单、Phase 0 `INVALID_TIER` 快速失败与免重启热更新。
-> - **托管无头 Web Hub（`v0.4.0`）**：无需 24 小时常驻开启 DSH Desktop —— 派发时按需冷启全机唯一的无头 `dsh --profile web --no-open --port 0`，空闲默认 `300s` 后自动关停，配合 `503 HUB_SHUTTING_DOWN` 优雅重试与单任务/会话 URL 钉死。
-> - **工程护栏与跨平台 CI（`v0.4.1`）**：前后端彻底模块化拆分，`src/client/*` 开启严格 TypeScript（`0` 处 `any`），44 个后端 `.mjs` 全量挂 `// @ts-check`，12 份四端提示词单源模板校验，Ubuntu + Windows 双平台 CI（`492` 条全绿单测）。
+> **`v0.6.0` 在 `v0.5.0` 命名自定义档位与 `v0.4.0` 托管无头 Web Hub 之上，全面适配 DSH 0.3.x：**
+> - **DSH 0.3.x 兼容**：`engines.dsh: >=0.3.0-rc.3 <0.4.0-0`，升级 React 19.3（`^19.3.1`，`@types/react` `~19.3`）与 Node `^24.22.3 || >=26.13.1`。Hub 0.3 边界修复：路由 `auth: 'anonymous'` 与 `/ping` 回环守卫、`snapshotEvents()` 会话访问器、`src/vision-route.mjs` 的 `prepareCall` / `imageRequestPricing` / `imageRequestTarget`、`src/hub-launcher.mjs` 的 `?token=` URL 规范化，以及模型选择从 `agent/request` 钩子迁移到 `agent.model.select()`。
+> - **Standalone 执行退役（破坏性变更）**：移除 `worker.cordis.yml`、独立进程 `startJob` 运行时、20 个 `@deepseek-ai/*` 开发依赖与 `dshHostRuntime` 字段；执行模式仅剩 `auto | hub`。托管无头 Web Hub 模式下若没有可达 Hub 且 `hub_auto_start` 关闭，派发以 `HUB_UNAVAILABLE` 失败关闭（不再回退到独立进程）；外部 CLI Worker（`worker: "agy"` / `"grok"`）仍无需 Hub。
+> - **延续能力**：命名自定义档位（`custom_tiers`）、托管无头 Web Hub（`v0.4.0`）的 `503 HUB_SHUTTING_DOWN` 优雅重试与单任务/会话 URL 钉死，以及严格类型工程护栏（`v0.4.1`）。
 
 ---
 
@@ -95,7 +95,7 @@ node src/install/cli.mjs grok                       # Grok Build CLI
 ```
 
 <details>
-<summary>备选：从源码构建本地链接 / 离线 Standalone 回退模式</summary>
+<summary>备选：从源码构建本地链接 / 本地运行</summary>
 
 **本地源码开发构建：**
 
@@ -114,13 +114,14 @@ dsh web
 dsh plugin --profile web add dsh-connect-workbuddy
 ```
 
-**Standalone 离线回退：** 当本机未启动 DSH 实例且关闭或无法拉起托管 Hub 时，在 `~/.config/dsh-crew/.env` 配置 `DEEPSEEK_API_KEY`（参考 `.env.example`）即可自动回退至独立进程运行。
+**不再提供 Standalone 回退（自 v0.6.0 起）：** DSH 模型路由派发必须连接可达的 DSH Hub（`hub_target: "auto"` 且 `hub_auto_start: true` 会按需拉起托管无头 Web Hub）。没有任何可达 Hub 且关闭 `hub_auto_start` 时，派发以 `HUB_UNAVAILABLE` 失败关闭。外部 CLI Worker（`worker: "agy"` / `"grok"`）完全不需要 Hub。`~/.config/dsh-crew/.env` 中的 `DEEPSEEK_API_KEY` 仅用于多模态 / 自定义 Provider 集成（参考 `.env.example`），不用于 Hub 派发。
 
 </details>
 
 > [!IMPORTANT]
 > **兼容性与升级说明：**
-> - **DSH 宿主适配范围（暂不支持 `0.3.0-rc.2`）：** 当前最高实测适配至 **DSH `v0.2.2-rc.5`**（`engines.dsh` 声明为 `>=0.1.0-rc.6 <0.3.0-0`，兼容 `0.1.x`–`0.2.x` 系列）。**暂不支持 2026-12-14 推送的 DSH `v0.3.0-rc.2`**（因 `0.3.0` 系列升级了 React 19 及上游底座变更，后续版本将专门适配）。
+> - **DSH 宿主适配范围：** 当前实测适配 **DSH `0.3.0-rc.3` ~ `0.3.x`**（`engines.dsh`: `>=0.3.0-rc.3 <0.4.0-0`），**React 19.3**（`^19.3.1`）与 **Node.js `^24.22.3 || >=26.13.1`**。本版本不再支持 DSH `0.1.x`–`0.2.x` 系列。
+> - **破坏性变更（v0.6.0）：** Standalone 执行已退役 —— 不再接受 `mode: "standalone"`（仅 `auto | hub`），仍带该值的 `config.json` 会在读写时归一化为 `auto`。无任何可达 Hub 且 `hub_auto_start: false` 时，DSH 模型路由派发以 `HUB_UNAVAILABLE` 失败关闭，不再降级为独立子进程。外部 CLI Worker（`worker: "agy"` / `"grok"`）不受影响。
 > - **禁止与原版混用：** 请勿在同一宿主内同时启用 `@zseven-w/dsh-crew` 与 `dsh-crew-x`，避免 MCP 工具名冲突。
 > - **默认守卫：** `stall_timeout_sec` 默认 `180`，`on_approval` 默认 `'abort'`（遇审批快断并返回 `approval_required`，传 `'wait'` 可继续等待）。
 > - **从 pre-v0.3.0 升级必看：** `dsh_run_worker` 与 `dsh_spawn_worker` 已合并为 `dsh_swarm_worker`（`task` vs `tasks[]`、`wait: false|true`），`dsh_worker_result` 不再接受等待参数。**请重跑安装器**（`node src/install/cli.mjs all`，或设置面板的「更新」按钮），以自动清理两条失效白名单并补入 `dsh_swarm_worker`。
@@ -325,7 +326,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> --mode any|all --coalesce <sec> 
 | 工具名称 | 功能定位 | 核心入参 |
 |---|---|---|
 | `dsh_swarm_worker` | 统一派发：单任务或批量，阻塞或异步 | `task` \| `tasks[]`, `wait`, `tier`, `effort`, `worker`, `cwd`, `timeout_seconds`, `allow_concurrent_cwd`, `permission`, `preset`, `inline_limit`, `inline_max_chars`, `full_reply`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `persistent`, `session_id` |
-| `dsh_worker_status` | 查看实时 Hub / Standalone / CLI 任务与自愈目录锁 | *（无参数）* |
+| `dsh_worker_status` | 查看实时 Hub / CLI 任务与自愈目录锁 | *（无参数）* |
 | `dsh_worker_result` | 纯瞬时读取已结算任务（含 `report_index`），永不等待或轮询 | `job_id`, `inline_limit`, `inline_max_chars`, `full_reply` |
 | `dsh_worker_cancel` | 软取消 + 有界 5s 清理 + 释放目录锁 | `job_id` |
 | `dsh_worker_config` | 读取配置与只读 `custom_tiers`，或动态覆盖会话默认配置 | `persistent_sessions`, `default_tier`, `default_effort`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `inline_max_chars`, `hub_target`, `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, `reset` |
@@ -362,7 +363,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
 
 ```jsonc
 {
-  "mode": "auto",                                    // auto | hub | standalone
+  "mode": "auto",                                    // auto | hub
   "default_tier": "flash",                           // flash | pro
   "default_effort": "max",                           // off | high | max
   "persistent_sessions": false,                      // 持久会话全局开关
@@ -390,7 +391,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
 | 键 | 默认值 | 行为 |
 |---|---|---|
 | `hub_target` | `auto` | `auto` 先看 DSH Desktop 的发现记录（`hub.json` / `hub_url`），找不到再按需拉起托管的 Web Hub；`desktop` 只钉 Desktop / 手动起的 Hub，永不自动启动；`web` 仅使用托管无头 Web Hub（`managed-hub.json` / 按需冷启）或显式 `DSHPLUGIN_CREW_HUB` 覆盖，绝不路由到 Desktop（`hub.json`）或 `hub_url`。 |
-| `hub_auto_start` | `true` | 权限位：派发是否允许冷启一个托管的 `dsh --profile <profile> --no-open --port 0`。关闭后只用已运行的 Hub，`auto` 退化为 standalone。 |
+| `hub_auto_start` | `true` | 权限位：派发是否允许冷启一个托管的 `dsh --profile <profile> --no-open --port 0`。关闭后只用已运行的 Hub，且没有任何可达 Hub 时报以 `HUB_UNAVAILABLE` 失败关闭（standalone 回退已在 v0.6.0 退役）。 |
 | `hub_idle_shutdown_sec` | `300` | 自动拉起的托管 Hub 空闲多少秒后自行退出；仅在无活跃等待者、无运行中任务且无活跃持久会话时计时。填 `0` 永不自动关停。 |
 | `hub_profile` | `web` | 冷启托管 Hub 时传给 `dsh --profile <name> --no-open --port 0` 的 profile 名，必填。 |
 | `hub_boot_timeout_sec` | `25` | 等待托管 Hub 就绪的最长秒数，超时按「Hub 不可达」（`retryable`）上报。 |

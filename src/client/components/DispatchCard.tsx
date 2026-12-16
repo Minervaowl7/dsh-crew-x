@@ -1,4 +1,4 @@
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { Copy } from '../copy';
 import { TIMEOUT_MAX, TIMEOUT_MIN, type CrewConfigState } from '../hooks/useCrewConfig';
 import { S } from '../styles';
@@ -47,8 +47,8 @@ export function DispatchCard({
   refreshProviders: () => Promise<void>;
   tierModelInput: { id: number; tier: TierName; value: string } | null;
   setTierModelInput: Dispatch<SetStateAction<{ id: number; tier: TierName; value: string } | null>>;
-  tierModelEditIdRef: MutableRefObject<number>;
-  cancelledEditIdRef: MutableRefObject<number | null>;
+  tierModelEditIdRef: RefObject<number>;
+  cancelledEditIdRef: RefObject<number | null>;
   tierProbe: Record<string, TierProbeState>;
   onTierProviderChange: (tier: TierName, nextProvider: string) => void;
   onTierModelChange: (tier: TierName, nextModel: string) => void;

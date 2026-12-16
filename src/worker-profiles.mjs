@@ -2,8 +2,8 @@
 // Named worker-profile registry for the external-CLI dispatch backends.
 //
 // A profile = backend × model × effort. dsh_swarm_worker accepts an optional
-// `worker: <profile name>`; when set, the dispatch bypasses the hub/standalone
-// tier logic entirely and runs the task through the profile's CLI (see
+// `worker: <profile name>`; when set, the dispatch bypasses the hub tier/mode
+// logic entirely and runs the task through the profile's CLI (see
 // cli-workers.mjs). Calls without `worker` keep the existing tier/mode
 // behavior unchanged.
 //
@@ -20,7 +20,7 @@ export const WORKER_PROFILES = {
   // --sandbox restricts the CLI terminal itself, which would cripple a coding
   // worker. A headless worker has nobody to answer prompts, so we use the
   // full-approval switch: the caller already trusts the worker with its cwd,
-  // same as the DSH standalone path (full agent tools) and hub path.
+  // same as the DSH hub path (full agent tools).
   agy: {
     name: 'agy',
     backend: 'agy',                 // backend key implemented in cli-workers.mjs
