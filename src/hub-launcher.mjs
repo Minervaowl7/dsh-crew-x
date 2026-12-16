@@ -27,6 +27,7 @@ import {
   DEFAULT_MANAGED_HUB_LOG_FILE,
   acquireBootLock,
   isPidAlive,
+  normalizeLoopbackHubUrl,
   readManagedHubDiscovery,
 } from './hub-discovery.mjs';
 
@@ -76,12 +77,45 @@ export function readLogTail(logFile = DEFAULT_MANAGED_HUB_LOG_FILE, maxBytes = 2
 }
 
 /**
+ * Extract the loopback hub origin from a managed hub's stdout/log text.
+ *
+ * `dsh web` prints its listen URL as `dsh web: http://127.0.0.1:<port>/?token=...`
+ * (possibly wrapped in ANSI colour codes and surrounded by other log lines).
+ * The token belongs to the printed URL only and must never be carried into a
+ * discovery record or a ping request, so the answer is the bare normalized
+ * origin. Prefer a `dsh web:` line; otherwise fall back to any http(s) URL.
+ * The last valid candidate wins; invalid or non-loopback candidates yield null.
+ *
+ * @param {string} output
+ * @returns {string|null} clean origin (`http://127.0.0.1:<port>`, `[::1]`, or `localhost`)
+ */
+export function extractHubUrlFromStdout(output) {
+  if (typeof output !== 'string' || output === '') return null;
+  // ANSI colour sequences split `dsh web:` and its URL into unparseable pieces.
+  const plain = output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+  const candidates = [];
+  for (const line of plain.split(/\r?\n/)) {
+    const onDshWebLine = line.includes('dsh web:');
+    for (const match of line.matchAll(/https?:\/\/[^\s"'<>`]+/gi)) {
+      const origin = normalizeLoopbackHubUrl(match[0]);
+      if (origin !== null) candidates.push({ origin, dshWeb: onDshWebLine });
+    }
+  }
+  if (candidates.length === 0) return null;
+  const preferred = candidates.filter((c) => c.dshWeb);
+  const list = preferred.length > 0 ? preferred : candidates;
+  return list.at(-1).origin;
+}
+
+/**
  * Default liveness probe: GET `<url>/_dsh/dsh-crew/ping` (2s timeout).
  * Never throws; any network, status, or parse failure returns `null`.
  */
 async function defaultPingUrl(url) {
   try {
-    const base = String(url ?? '').replace(/\/+$/, '');
+    // Normalize to the bare origin FIRST: a URL carrying `/?token=...` would
+    // otherwise leak the token into the ping request path.
+    const base = normalizeLoopbackHubUrl(url);
     if (!base) return null;
     const res = await fetch(`${base}${PING_PATH}`, {
       method: 'GET',
@@ -119,7 +153,7 @@ function withLogTail(message, logFile) {
  */
 function hubResult(entry, info, profile, reused) {
   return {
-    url: entry.url,
+    url: normalizeLoopbackHubUrl(entry?.url) ?? entry.url,
     pid: entry.pid,
     kind: info.kind ?? entry.kind ?? 'web-managed',
     profile: info.profile ?? entry.profile ?? profile,

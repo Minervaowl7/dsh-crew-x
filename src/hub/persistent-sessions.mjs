@@ -53,6 +53,25 @@ function presetIdOfSelection(data) {
 }
 
 /**
+ * The recorded event log of a persisted DSH session, as an array.
+ *
+ * DSH sessions expose `snapshotEvents()` rather than a public `.events` field
+ * (the 0.3 host may keep the log private), but older runtimes and unit-test
+ * doubles still carry a plain `events` array. Prefer the method and keep the
+ * property as a defensive fallback; anything else reads as an empty log.
+ *
+ * @param {any} session
+ * @returns {any[]}
+ */
+export function snapshotEvents(session) {
+  if (typeof session?.snapshotEvents === 'function') {
+    const events = session.snapshotEvents();
+    return Array.isArray(events) ? events : [];
+  }
+  return Array.isArray(session?.events) ? session.events : [];
+}
+
+/**
  * The preset a persisted session actually runs, newest selection winning.
  *
  * Mirrors the host's own session-preset resolution: a session may switch preset
@@ -63,7 +82,7 @@ function presetIdOfSelection(data) {
  * array, or carry a half-shaped payload.
  */
 export function resolvePersistedSessionPreset(session) {
-  const events = Array.isArray(session?.events) ? session.events : [];
+  const events = snapshotEvents(session);
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (event?.type !== 'agent-preset/selected') continue;

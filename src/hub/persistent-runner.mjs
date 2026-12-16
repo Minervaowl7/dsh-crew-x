@@ -28,6 +28,7 @@ import {
   HubRequestError,
   createPersistentSessionRecord,
   resolvePersistedSessionPreset,
+  snapshotEvents,
   summarizePersistentSession,
   validateSessionTurnBinding,
 } from './persistent-sessions.mjs';
@@ -64,7 +65,7 @@ export function clampIdleMinutes(value) {
 
 /** The number of settled turns a persisted session log recorded. */
 export function countSettledTurns(session) {
-  const events = Array.isArray(session?.events) ? session.events : [];
+  const events = snapshotEvents(session);
   let turns = 0;
   for (const event of events) if (event?.type === 'turn/end') turns += 1;
   return turns;
