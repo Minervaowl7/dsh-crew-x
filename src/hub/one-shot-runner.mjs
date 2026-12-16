@@ -129,7 +129,18 @@ export function resolveDefaultEffort(specEffort, cfg, fallbackEffort = null) {
   return /** @type {import('../types.d.ts').EffortLevel} */ (validEffort(specEffort) ?? validEffort(fallbackEffort) ?? validEffort(cfg?.default_effort) ?? 'max');
 }
 
-/** Inlined from @deepseek-ai/dsh-agent model-selection.ts (same semantics). */
+/**
+ * Prompt-side half of model selection, inlined from @deepseek-ai/dsh-agent
+ * model-selection.ts. It only rewrites the assembled system prompt's
+ * `provider`/`model` template variables.
+ *
+ * `agent.model.select()` now sets the active selection before `followup()`
+ * (see the call site in `runAttempt`), so there is no `agent/request` hook:
+ * `agent/request` must no longer rewrite `provider`/`model`/`reasoningEffort`,
+ * because `dsh-agent-loop` 0.2.2+ fixes the request from
+ * `agent.model.current()` in the pre-step and rejects a hook that changes it
+ * (pre-step invariant error).
+ */
 export function installModelSelection(agentCtx, selection) {
   agentCtx.on('system-prompt/assemble', async (_assembly, _cause, next) => {
     const selected = selection.current;
@@ -137,16 +148,6 @@ export function installModelSelection(agentCtx, selection) {
     selection.assembled = selected;
     if (selected === undefined) return assembled;
     return { ...assembled, variables: { ...assembled.variables, provider: selected.provider, model: selected.model } };
-  });
-  agentCtx.on('agent/request', async (_payload, next) => {
-    const resolved = await next();
-    const selected = selection.assembled;
-    if (selected === undefined) return resolved;
-    const { reasoningEffort: _inherited, ...rest } = resolved;
-    return {
-      ...rest, provider: selected.provider, model: selected.model,
-      ...(selected.reasoningEffort === undefined ? {} : { reasoningEffort: selected.reasoningEffort }),
-    };
   });
 }
 
@@ -390,6 +391,21 @@ export async function spawnOneShot(registry, {
       await handle.agent.whenIdle();
       if (typeof handle?.agent?.session?.append !== 'function') {
         throw new Error('agent session does not support sandbox/mode append');
+      }
+      const agentModel = handle?.agent?.model;
+      if (typeof agentModel?.select === 'function' && selection?.provider && selection?.model) {
+        const current = typeof agentModel.current === 'function' ? agentModel.current() : undefined;
+        const matchesCurrent = current !== undefined
+          && current.provider === selection.provider
+          && current.model === selection.model
+          && current.reasoningEffort === selection.reasoningEffort;
+        if (!matchesCurrent) {
+          await agentModel.select({
+            provider: selection.provider,
+            model: selection.model,
+            ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+          });
+        }
       }
       await handle.agent.session.append('sandbox/mode', { mode: perm.effective_sandbox_mode });
       handle.agent.followup(userMessage(task));

@@ -101,7 +101,7 @@ async function until(predicate, timeoutMs = 4000, stepMs = 10) {
  * LATE event after the job already settled.
  */
 function makeCtx({ onFollowup, dispose } = {}) {
-  const log = { creates: [], followups: [], appends: [], disposes: 0, flushes: 0, cancels: [] };
+  const log = { creates: [], followups: [], appends: [], disposes: 0, flushes: 0, cancels: [], modelSelectCalls: [] };
   const agents = new Map();
 
   const defaultTurn = (emit) => {
@@ -118,6 +118,9 @@ function makeCtx({ onFollowup, dispose } = {}) {
       cancels: [],
       pending: null,
     };
+    // The active model selection, as the runtime's `agent.model.current()`
+    // reports it: initialised from the `agentOptions` handed to create().
+    let activeModel = options.agentOptions === undefined ? undefined : { ...options.agentOptions };
     const listeners = {};
     const session = {
       header: { cwd: record.cwd },
@@ -132,6 +135,13 @@ function makeCtx({ onFollowup, dispose } = {}) {
     const agent = {
       session,
       id: options.sessionId,
+      model: {
+        current() { return activeModel === undefined ? undefined : { ...activeModel }; },
+        select(sel) {
+          log.modelSelectCalls.push({ sessionId: options.sessionId, ...sel });
+          activeModel = { ...sel };
+        },
+      },
       async whenIdle() { await record.pending; },
       followup(message) {
         record.followups += 1;
@@ -880,23 +890,26 @@ function createdAgentOptions(fake, sessionId) {
 /**
  * The reasoning effort the hub actually SENDS on a request.
  *
- * `installModelSelection` answers this with two hooks: `system-prompt/assemble`
- * snapshots the selected effort, and `agent/request` stamps it onto the outgoing
- * request. Running both is the only way to prove the configured effort reached
- * the wire rather than merely landing on a job field.
+ * Since `dsh-agent-loop` 0.2.2+ model selection is set through
+ * `agent.model.select()` before `followup()`, so `agent/request` must not be
+ * registered (a hook rewriting provider/model/reasoningEffort after step
+ * preparation trips the pre-step invariant). What remains of the legacy
+ * hook pair is `system-prompt/assemble`, which must still fill the prompt
+ * template's provider/model variables, and the resolved effort must be the
+ * agent's ACTIVE model selection (`agent.model.current()`).
  */
 async function requestEffort(fake, sessionId) {
   const built = fake.agents.get(sessionId);
   assert.ok(built, `no fake agent for ${sessionId}`);
+  assert.equal((built.listeners['agent/request'] ?? []).length, 0,
+    'installModelSelection must not register an agent/request hook any more');
   const assemble = (built.listeners['system-prompt/assemble'] ?? [])[0];
-  const onRequest = (built.listeners['agent/request'] ?? [])[0];
-  assert.ok(assemble !== undefined && onRequest !== undefined,
-    'the model-selection hooks must be installed on the agent context');
-  await assemble({}, undefined, async () => ({ variables: {} }));
-  // The inherited effort is deliberately DIFFERENT: a request that is not
-  // overridden would come back as 'off' and the assertion would catch it.
-  const resolved = await onRequest({}, async () => ({ provider: 'p', model: 'm', reasoningEffort: 'off' }));
-  return resolved?.reasoningEffort;
+  assert.ok(assemble !== undefined,
+    'the system-prompt/assemble model-selection hook must be installed on the agent context');
+  const assembled = await assemble({}, undefined, async () => ({ variables: {} }));
+  assert.ok(assembled?.variables?.provider, 'system-prompt/assemble must populate the provider variable');
+  assert.ok(assembled?.variables?.model, 'system-prompt/assemble must populate the model variable');
+  return built.agent.model.current()?.reasoningEffort;
 }
 
 /** The Phase-1 registry, with extra hub config (`default_effort`, `max_steps`, …). */
@@ -1248,6 +1261,131 @@ test('spawnPersistentSession and startPersistentTurn resolve the effort through 
   assert.equal(plain.effort, 'max');
   assert.equal(createdAgentOptions(plainFake, plain.sessionId).reasoningEffort, 'max');
   await plain.promise;
+});
+
+// ---------- 7b. model selection through agent.model.select() ----------
+//
+// `dsh-agent-loop` 0.2.2+ fixes the request from `agent.model.current()` during
+// step preparation, BEFORE `agent/request` hooks run; a hook that rewrites
+// provider/model/reasoningEffort afterwards trips the pre-step invariant. So the
+// hub now syncs the active model via `agent.model.select()` before `followup()`
+// and installs NO `agent/request` hook at all.
+
+/**
+ * A fake ctx that lets a test pin what `agent.model.current()` initially
+ * reports (e.g. `undefined`, or an object with a dropped reasoningEffort) and
+ * records the ORDER of `select()` vs `followup()`.
+ */
+function makeOneShotModelProbe(initialCurrent, { hasCurrent = true } = {}) {
+  const fake = makeEffortProbe();
+  const state = { active: initialCurrent, followupActive: undefined, selectCalls: [], order: [] };
+  const create = fake.ctx.agents.create;
+  fake.ctx.agents.create = async (createOptions) => {
+    const handle = await create(createOptions);
+    const built = fake.agents.get(createOptions.sessionId);
+    built.agent.model = {
+      ...(hasCurrent ? { current() { return state.active === undefined ? undefined : { ...state.active }; } } : {}),
+      async select(sel) {
+        await Promise.resolve();
+        state.selectCalls.push({ sessionId: createOptions.sessionId, ...sel });
+        state.order.push('select');
+        state.active = { ...sel };
+      },
+    };
+    const originalFollowup = built.agent.followup;
+    built.agent.followup = (message) => {
+      state.order.push('followup');
+      state.followupActive = state.active === undefined ? undefined : { ...state.active };
+      return originalFollowup(message);
+    };
+    return handle;
+  };
+  return { fake, state };
+}
+
+test('spawnOneShot calls agent.model.select() before followup when agent.model.current() is undefined', async () => {
+  const { fake, state } = makeOneShotModelProbe(undefined);
+  const registry = makeConfiguredRegistry(fake, { default_effort: 'high' });
+
+  const job = await registry.spawn({ task: 'sync undefined current', cwd: WORKSPACE });
+  await job.promise;
+  assert.equal(job.status, 'done');
+  assert.equal(job.effort, 'high');
+
+  assert.deepEqual(state.selectCalls, [{
+    sessionId: job.sessionId, provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
+  }], 'an undefined current selection must be synced through agent.model.select()');
+  assert.deepEqual(state.order, ['select', 'followup'],
+    'await agent.model.select() must settle BEFORE followup()');
+  assert.deepEqual(state.followupActive, { provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high' },
+    'the active selection must already be applied when followup() starts');
+  assert.deepEqual(state.active, { provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high' },
+    'the active selection reflects the resolved effort after the turn');
+
+  const built = fake.agents.get(job.sessionId);
+  assert.equal((built.listeners['agent/request'] ?? []).length, 0,
+    'spawnOneShot must not register an agent/request hook to rewrite provider/model/reasoningEffort');
+  assert.ok((built.listeners['system-prompt/assemble'] ?? []).length > 0,
+    'the system-prompt/assemble hook still populates prompt provider/model variables');
+  const assembled = await built.listeners['system-prompt/assemble'][0]({}, undefined, async () => ({ variables: {} }));
+  assert.equal(assembled.variables.provider, 'deepseek-official');
+  assert.equal(assembled.variables.model, 'flash-model');
+});
+
+test('spawnOneShot calls agent.model.select() when agent.model omits current()', async () => {
+  const { fake, state } = makeOneShotModelProbe(undefined, { hasCurrent: false });
+  const registry = makeConfiguredRegistry(fake, { default_effort: 'high' });
+
+  const job = await registry.spawn({ task: 'sync without current()', cwd: WORKSPACE });
+  await job.promise;
+  assert.equal(job.status, 'done');
+  assert.deepEqual(state.selectCalls, [{
+    sessionId: job.sessionId, provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
+  }]);
+  assert.deepEqual(state.order, ['select', 'followup']);
+  assert.deepEqual(state.followupActive, { provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high' });
+});
+
+test('spawnOneShot syncs a mismatched agent.model.current() (dropped reasoningEffort) via select() instead of agent/request', async () => {
+  // The runtime's `agent.model.current()` can lag behind the selection the hub
+  // resolved (e.g. `AgentOptions` dropped reasoningEffort), so it reports
+  // { provider, model, reasoningEffort: undefined } even though one-shot asks
+  // for 'high'. `agent.model.select()` must fix that before followup().
+  const { fake, state } = makeOneShotModelProbe({
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: undefined,
+  });
+  const registry = makeConfiguredRegistry(fake, { default_effort: 'high' });
+
+  const job = await registry.spawn({ task: 'sync dropped effort', cwd: WORKSPACE });
+  await job.promise;
+  assert.equal(job.status, 'done');
+  assert.equal(job.effort, 'high', 'cfg.default_effort resolves the effort');
+  assert.equal(createdAgentOptions(fake, job.sessionId).reasoningEffort, 'high');
+
+  assert.deepEqual(state.selectCalls, [{
+    sessionId: job.sessionId, provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
+  }], 'a mismatched effort must be synced through agent.model.select()');
+  assert.ok(state.selectCalls.length === 1);
+  assert.ok(state.order.indexOf('select') !== -1 && state.order.indexOf('select') < state.order.indexOf('followup'),
+    'agent.model.select() must run BEFORE followup()');
+  assert.equal(state.active.reasoningEffort, 'high');
+  const built = fake.agents.get(job.sessionId);
+  assert.equal((built.listeners['agent/request'] ?? []).length, 0,
+    'no agent/request hook may be installed to rewrite the request');
+});
+
+test('spawnOneShot does not call agent.model.select() when agent.model.current() already matches', async () => {
+  const { fake, state } = makeOneShotModelProbe({
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
+  });
+  const registry = makeConfiguredRegistry(fake, { default_effort: 'off' });
+
+  const job = await registry.spawn({ task: 'already matches', cwd: WORKSPACE, effort: 'high' });
+  await job.promise;
+  assert.equal(job.status, 'done');
+  assert.equal(state.selectCalls.length, 0, 'a matching current selection needs no redundant select()');
+  assert.deepEqual(state.order, ['followup']);
+  assert.deepEqual(state.active, { provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high' });
 });
 
 // ---------- 8. real DSH tool/result parsing & one-shot soft cancel ----------
