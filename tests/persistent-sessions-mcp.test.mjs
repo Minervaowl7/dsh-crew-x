@@ -348,12 +348,20 @@ test('dsh_worker_config rejects the retired mode: standalone', async () => {
   const { callTool, request, stop } = await startServer();
   try {
     // The zod enum is now ['auto', 'hub']; 'standalone' is an invalid input, so
-    // the MCP SDK answers with a protocol-level InvalidParams error (not a result).
+    // the MCP SDK rejects it with -32602 (protocol error on 1.17.x, or isError
+    // tool result carrying "MCP error -32602: ..." on 1.25+/1.32+).
     const rejected = await request('tools/call', { name: 'dsh_worker_config', arguments: { mode: 'standalone' } });
-    assert.equal(rejected.result, undefined, JSON.stringify(rejected));
-    assert.ok(rejected.error, `expected a protocol error for mode:'standalone', got ${JSON.stringify(rejected)}`);
-    assert.match(String(rejected.error.message ?? ''), /Invalid arguments for tool dsh_worker_config/);
-    assert.match(String(rejected.error.message ?? ''), /standalone/);
+    const rejectedText = rejected.error
+      ? String(rejected.error.message ?? '')
+      : (rejected.result?.isError === true
+        ? String((rejected.result.content ?? []).map((c) => c?.text ?? '').join('\n'))
+        : '');
+    assert.ok(
+      rejected.error || rejected.result?.isError === true,
+      `expected an MCP rejection for mode:'standalone', got ${JSON.stringify(rejected)}`,
+    );
+    assert.match(rejectedText, /Invalid arguments for tool dsh_worker_config/);
+    assert.match(rejectedText, /standalone/);
 
     // The tool schema's enum no longer offers 'standalone' (auto/hub only).
     const listed = await request('tools/list', {});

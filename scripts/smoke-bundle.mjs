@@ -72,17 +72,18 @@ await import('./build-mcp.mjs');
 const bundlePath = join(ROOT, 'lib', 'server.mjs');
 if (!existsSync(bundlePath)) fail('lib/server.mjs was not produced by build:mcp');
 
-// 1b. The DSH SDK must never be inlined again. Standalone dispatch loads
-//     @deepseek-ai/dsh-sdk-client lazily, so the bundle may only *reference*
-//     the bare specifier - never carry SDK code. Inlined SDK code ships with
-//     esbuild source-path banners (node_modules/.pnpm/@deepseek-ai) and pulls
-//     in @deepseek-ai/dsh-sdk-protocol; neither may appear in the bundle.
+// 1b. No @deepseek-ai/* code may ever ship in the bundle. Standalone DSH
+//     dispatch was retired in v0.6.0, so the bundle must not reference
+//     @deepseek-ai/dsh-sdk-client (or any @deepseek-ai/* specifier) at all.
+//     Inlined SDK code would also ship with esbuild source-path banners
+//     (node_modules/.pnpm/@deepseek-ai) and pull in @deepseek-ai/dsh-sdk-protocol;
+//     none of these may appear in the bundle.
 const bundleText = readFileSync(bundlePath, 'utf8');
 if (bundleText.includes('node_modules/.pnpm/@deepseek-ai')) fail('bundle contains inlined @deepseek-ai/* code (node_modules/.pnpm/@deepseek-ai banner found); build:mcp must keep @deepseek-ai/* external');
 if (bundleText.includes('dsh-sdk-protocol')) fail('bundle contains inlined @deepseek-ai/* code (dsh-sdk-protocol found); build:mcp must keep @deepseek-ai/* external');
-if (!bundleText.includes('@deepseek-ai/dsh-sdk-client')) fail('bundle lost the lazy @deepseek-ai/dsh-sdk-client import specifier');
+if (bundleText.includes('@deepseek-ai/')) fail('bundle still references an @deepseek-ai/* specifier; standalone dispatch was retired in v0.6.0 and the bundle must stay host-runtime free');
 if (!bundleText.includes('MAX_POLL_SLICE_SECONDS')) fail('bundle lost the MAX_POLL_SLICE_SECONDS long-poll slicing logic');
-console.log('[smoke:mcp] bundle assertions OK: no inlined @deepseek-ai/* code; lazy dsh-sdk-client specifier and MAX_POLL_SLICE_SECONDS present');
+console.log('[smoke:mcp] bundle assertions OK: no @deepseek-ai/* references or inlined code; MAX_POLL_SLICE_SECONDS present');
 
 // 2. Fresh temp dir - the 'installed plugin copy'. Nothing but the payload.
 const tmp = mkdtempSync(join(tmpdir(), 'dsh-crew-smoke-'));

@@ -9,7 +9,7 @@
 // single vantage point along the chain looks innocent.
 //
 // Data shape of one hop:
-//   { backend: 'hub' | 'standalone' | 'agy' | 'grok' | <future cli backend>,
+//   { backend: 'hub' | 'agy' | 'grok' | <future cli backend>,
 //     cwd: canonical absolute path (see cwd-lock.mjs normalizeCwd),
 //     source: orchestrator id of the dispatching host ('claude-code', 'codex', ...) }
 //
@@ -18,8 +18,8 @@
 //     startup and inherits it as INHERITED_ORIGIN; crew instances spawned
 //     down-chain do the same, so the chain survives process boundaries.
 //   - Every dispatch appends its own hop and passes the extended chain to the
-//     worker: env vars DSH_CREW_ORIGIN_CHAIN / DSH_CREW_DEPTH for CLI and
-//     standalone children (jobs.mjs / cli-workers.mjs spawn env), and
+//     worker: env vars DSH_CREW_ORIGIN_CHAIN / DSH_CREW_DEPTH for CLI
+//     children (cli-workers.mjs spawn env), and
 //     origin_chain / origin_depth spec fields for hub spawns (hub-client is
 //     unchanged; the current hub ignores unknown spec fields and this
 //     client-side session re-attaches them to every hub view it returns).

@@ -1,7 +1,7 @@
 // @ts-check
 // Client for the in-host workers-hub jobs API. When a DSH web instance with the
 // dsh-crew bundle is running, jobs run inside it (sessions visible in the
-// Web UI); otherwise the MCP server falls back to standalone runtimes.
+// Web UI); otherwise DSH model-route dispatches fail closed with HUB_UNAVAILABLE.
 
 import { GLOBAL_CONFIG_DEFAULTS, readGlobalConfig } from './config-store.mjs';
 import { pluginEnv } from './plugin-env.mjs';
@@ -18,7 +18,7 @@ const POSITIVE_PROBE_TTL_MS = 10_000;
 // A negative probe is only trusted for a moment. The hub can appear at any time
 // (Desktop opens, the user installs the plugin, a restart moves the port), and a
 // long negative cache turns "the hub is up now" into a dispatch that silently
-// falls back to standalone for the rest of the TTL window.
+// fails closed for the rest of the TTL window.
 const NEGATIVE_PROBE_TTL_MS = 1_000;
 
 // `ping` budget. 800ms was shorter than a Windows loopback SYN round trip under
@@ -295,7 +295,7 @@ export function createHubClient({
    * A refused connection means the port is closed and answers instantly (or, on
    * Windows, after the TCP SYN retry) — retrying it would double the cost of
    * every offline probe and push `mode: "auto"` users past their patience
-   * before the standalone fallback even starts.
+   * before the unavailable-hub refusal or managed auto-start even starts.
    *
    * @returns {Promise<{res: Response, body: any}|null>} null when the base did
    *   not answer at all (refused port, exhausted retry, unreadable body).

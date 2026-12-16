@@ -30,7 +30,7 @@ import { GLOBAL_CONFIG_DEFAULTS } from '../src/config-store.mjs';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 
-const EXPECTED_VERSION = '0.5.0';
+const EXPECTED_VERSION = '0.6.0';
 
 const HUB_CONFIG_KEYS = [
   'hub_target',
@@ -62,7 +62,7 @@ const DOGMAS = [
 // 1. version alignment
 // ---------------------------------------------------------------------------
 
-test('package.json, plugin.json, marketplace.json and server.mjs all report 0.5.0', () => {
+test('package.json, plugin.json, marketplace.json and server.mjs all report 0.6.0', () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.version, EXPECTED_VERSION, 'package.json version');
 
@@ -81,8 +81,8 @@ test('package.json, plugin.json, marketplace.json and server.mjs all report 0.5.
   const server = read('src', 'server.mjs');
   assert.match(
     server,
-    /new McpServer\(\{\s*name:\s*'dsh-crew-x',\s*version:\s*'0\.5\.0'\s*\}\)/,
-    "src/server.mjs must declare new McpServer({ name: 'dsh-crew-x', version: '0.5.0' })",
+    /new McpServer\(\{\s*name:\s*'dsh-crew-x',\s*version:\s*'0\.6\.0'\s*\}\)/,
+    "src/server.mjs must declare new McpServer({ name: 'dsh-crew-x', version: '0.6.0' })",
   );
   assert.equal(
     /new McpServer\([^)]*version:\s*'0\.3\.\d'/.test(server),
@@ -238,9 +238,12 @@ test('split src/client/** modules expose and save all five hub_* keys, merged Ru
   // 1) default_timeout_seconds moved to DispatchCard;
   assert.ok(dispatchSrc.includes('commitTimeout'), 'DispatchCard.tsx must host default_timeout_seconds');
   assert.equal(runtimeHubSrc.includes('default_timeout_seconds'), false, 'RuntimeHubCard.tsx must not host default_timeout_seconds');
-  // 2) Merged Runtime + Hub card collapses routing in standalone and boot params when desktop or !hub_auto_start;
+  // 2) Merged Runtime + Hub card exposes auto/hub only (standalone retired in v0.6.0);
+  //    boot params collapse when desktop or !hub_auto_start.
   assert.ok(runtimeHubSrc.includes('copy.cardRuntimeHub'), 'RuntimeHubCard.tsx must render the merged cardRuntimeHub');
-  assert.match(runtimeHubSrc, /config\.mode\s*===\s*'standalone'/, 'RuntimeHubCard.tsx must collapse/hint routing in standalone mode');
+  assert.ok(runtimeHubSrc.includes("'auto', 'hub'"), 'RuntimeHubCard.tsx must offer only auto and hub execution modes');
+  assert.equal(runtimeHubSrc.includes('standalone'), false, 'RuntimeHubCard.tsx must not expose the retired standalone mode');
+  assert.equal(copySrc.includes('runtimeStandaloneHint'), false, 'copy.ts must not carry the retired runtimeStandaloneHint');
   assert.match(runtimeHubSrc, /hubTarget\s*!==\s*'desktop'\s*&&\s*hubAutoStart/, 'RuntimeHubCard.tsx must disable/collapse boot params for desktop or !hub_auto_start');
   // 3) hub_url lives inside default-collapsed Advanced disclosure with auto-expand on custom value;
   assert.ok(runtimeHubSrc.includes('copy.hubAdvancedTitle'), 'RuntimeHubCard.tsx must expose the Advanced: Pin Hub URL disclosure');
@@ -252,7 +255,7 @@ test('split src/client/** modules expose and save all five hub_* keys, merged Ru
 
   // Bilingual copy: every new string must exist in BOTH COPY.zh and COPY.en.
   for (const marker of [
-    'cardDispatch:', 'cardRuntimeHub:', 'runtimeStandaloneHint:', 'hubTargetDesc:',
+    'cardDispatch:', 'cardRuntimeHub:', 'hubTargetDesc:',
     'hubAutoStartHint:', 'hubIdleShutdownHint:', 'hubIdleInvalid:', 'hubProfileHint:',
     'hubProfileEmpty:', 'hubBootTimeoutHint:', 'hubBootInvalid:', 'hubPinningHint:',
     'hubAdvancedTitle:', 'hubAdvancedCustomReminder:',
@@ -260,6 +263,9 @@ test('split src/client/** modules expose and save all five hub_* keys, merged Ru
     const occurrences = copySrc.split(marker).length - 1;
     assert.equal(occurrences, 2, `${marker} must exist in both COPY.zh and COPY.en (found ${occurrences})`);
   }
+  // modeDesc carries only the two surviving execution modes, in both languages.
+  assert.equal(copySrc.includes('standalone:'), false, 'copy.ts modeDesc must not carry the retired standalone mode');
+  assert.equal(copySrc.split('modeDesc:').length - 1, 2, 'modeDesc must exist in both COPY.zh and COPY.en');
   // Option A alignment in copy.ts: hub_target="web" never mentions "manual web hub" routing.
   assert.equal(/managed \/ manual web hub|托管 \/ 手动起的 Web Hub/.test(copySrc), false, 'copy.ts must align hub_target="web" to Option A');
 
