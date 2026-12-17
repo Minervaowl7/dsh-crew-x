@@ -6,8 +6,8 @@
 //
 // What runs for real:
 //   1. Pure logic always: parsePid / isWorkerCommand / procCommand against the
-//      REAL verified command shapes (dsh runtime node command from the
-//      cmd-shim exec line, agy/grok buildArgs from cli-workers.mjs).
+//      REAL verified command shapes (agy/grok buildArgs from cli-workers.mjs;
+//      the retired standalone DSH runtime shapes must now be REJECTED).
 //   2. killWorkerProcess with an injected ps (deterministic, no /bin/ps):
 //      refusal on non-worker command lines, refusal on ps failure, SIGTERM
 //      kill of a fake worker process, pgid-mismatch refusal.
@@ -65,15 +65,15 @@ check('parsePid rejects garbage',
   && parsePid(99999999999) === null && parsePid('') === null);
 
 const REAL_SHAPES = {
-  dsh: 'node /Users/fini/workspace/dsh-plugins/dsh-crew/node_modules/@deepseek-ai/dsh-sdk-jsonrpc-demo/lib/bin.js /Users/fini/workspace/dsh-plugins/dsh-crew/worker.cordis.yml',
+  retiredDsh: 'node /Users/fini/workspace/dsh-plugins/dsh-crew/node_modules/@deepseek-ai/dsh-sdk-jsonrpc-demo/lib/bin.js /Users/fini/workspace/dsh-plugins/dsh-crew/worker.cordis.yml',
   agy: '/Users/fini/.local/bin/agy --print do the thing --output-format stream-json --dangerously-skip-permissions --mode accept-edits --print-timeout 1800s',
   grok: '/Users/fini/.local/bin/grok -p do the thing --output-format streaming-messages-json --include-partial-messages --permission-mode bypassPermissions',
-  shim: '/bin/sh /Users/fini/workspace/dsh-plugins/dsh-crew/node_modules/.bin/dsh-jsonrpc-agent /Users/fini/workspace/dsh-plugins/dsh-crew/worker.cordis.yml',
+  retiredShim: '/bin/sh /Users/fini/workspace/dsh-plugins/dsh-crew/node_modules/.bin/dsh-jsonrpc-agent /Users/fini/workspace/dsh-plugins/dsh-crew/worker.cordis.yml',
 };
-check('isWorkerCommand accepts the real dsh runtime shape (shim exec line)', isWorkerCommand(REAL_SHAPES.dsh));
+check('isWorkerCommand REJECTS the retired standalone dsh runtime shape', !isWorkerCommand(REAL_SHAPES.retiredDsh));
 check('isWorkerCommand accepts the real agy shape', isWorkerCommand(REAL_SHAPES.agy));
 check('isWorkerCommand accepts the real grok shape', isWorkerCommand(REAL_SHAPES.grok));
-check('isWorkerCommand accepts the transient pnpm-shim shape', isWorkerCommand(REAL_SHAPES.shim));
+check('isWorkerCommand REJECTS the retired pnpm-shim shape', !isWorkerCommand(REAL_SHAPES.retiredShim));
 check('isWorkerCommand rejects sleep/ls/garbage',
   !isWorkerCommand('sleep 300') && !isWorkerCommand('/bin/ls -la') && !isWorkerCommand('') && !isWorkerCommand(null));
 check('isWorkerCommand rejects unrelated node scripts (pid-recycling case)',
@@ -131,13 +131,13 @@ await (async () => {
 })();
 check('sleep survives all refusals', procAlive(s1.pid));
 // worker-shaped fake ps: SIGTERM actually lands on the sleep and kills it.
-const r1 = await killWorkerProcess({ pid: s1.pid, ps: () => REAL_SHAPES.dsh });
+const r1 = await killWorkerProcess({ pid: s1.pid, ps: () => REAL_SHAPES.agy });
 check('worker-shaped ps kills via SIGTERM', r1.ok === true && r1.killed === true && r1.signal === 'SIGTERM');
 check('the killed process is gone', await waitDead(s1.pid));
 // With an injected ps the command check cannot see the death; the kill path
 // then reports alreadyGone instead of refusing (real ps produces the
 // no-such-process refusal - see section 3).
-const rGone = await killWorkerProcess({ pid: s1.pid, ps: () => REAL_SHAPES.dsh });
+const rGone = await killWorkerProcess({ pid: s1.pid, ps: () => REAL_SHAPES.agy });
 check('injected ps on a dead pid reports alreadyGone',
   rGone.ok === true && rGone.killed === false && rGone.alreadyGone === true && rGone.signal === 'none');
 await (async () => {
@@ -172,24 +172,23 @@ if (!psAvailable) {
     catch (e) { check('real ps: dead pid refuses as no-such-process', e instanceof ProcKillRefused && e.code === 'no-such-process'); }
   })();
 
-  // Fake dsh runtime: path + args match the real standalone shape, and it
-  // leads its own process group (detached) so the pgid group-kill is real too.
-  const dir = mkdtempSync(join(tmpdir(), 'wpc14-fake-dsh-'));
-  const binDir = join(dir, 'dsh-sdk-jsonrpc-demo', 'lib');
+  // Fake agy CLI: an unwrapped node entry script carrying the real agy CLI
+  // markers, leading its own process group (detached) so the pgid group-kill
+  // is real too. (v0.6.0 retired the standalone dsh runtime shape.)
+  const dir = mkdtempSync(join(tmpdir(), 'wpc14-fake-agy-'));
+  const binDir = join(dir, 'agy', 'bin');
   mkdirSync(binDir, { recursive: true });
   writeFileSync(join(binDir, 'bin.js'), "setInterval(() => {}, 1000);\n");
-  const cordis = join(dir, 'worker.cordis.yml');
-  writeFileSync(cordis, 'fake\n');
-  const fake = spawnTracked(process.execPath, [join(binDir, 'bin.js'), cordis], { detached: true });
+  const fake = spawnTracked(process.execPath, [join(binDir, 'bin.js'), '--print', 'x', '--output-format', 'stream-json'], { detached: true });
   await sleep(500);
   const info = procCommand(fake.pid);
-  check('real ps reads the fake runtime command', info.ok === true && isWorkerCommand(info.command));
+  check('real ps reads the fake agy CLI command', info.ok === true && isWorkerCommand(info.command));
   const r2 = await killWorkerProcess({ pid: fake.pid, pgid: fake.pid });
   const groupOk = process.platform === 'win32'
     ? (r2.group === false && r2.degradedFromGroupKill === true)
     : r2.group === true;
-  check('real ps: group kill of the fake runtime succeeds', r2.ok === true && r2.killed === true && groupOk);
-  check('real ps: the fake runtime is dead', await waitDead(fake.pid));
+  check('real ps: group kill of the fake agy CLI succeeds', r2.ok === true && r2.killed === true && groupOk);
+  check('real ps: the fake agy CLI is dead', await waitDead(fake.pid));
   rmSync(dir, { recursive: true, force: true });
 }
 
@@ -217,24 +216,22 @@ if (!pgrepAvailable) {
   try { process.kill(s5.pid, 'SIGKILL'); } catch {}
   await waitDead(s5.pid);
 
-  // Fake dsh runtime: same path+args shape the standalone spawn produces
-  // (verified from the cmd-shim exec line), read back via pgrep.
-  const dir = mkdtempSync(join(tmpdir(), 'wpc14-fake-dsh-'));
-  const binDir = join(dir, 'dsh-sdk-jsonrpc-demo', 'lib');
+  // Fake agy CLI: an unwrapped node entry script with the real CLI markers,
+  // read back via pgrep (v0.6.0 retired the standalone dsh runtime shape).
+  const dir = mkdtempSync(join(tmpdir(), 'wpc14-fake-agy-'));
+  const binDir = join(dir, 'agy', 'bin');
   mkdirSync(binDir, { recursive: true });
   writeFileSync(join(binDir, 'bin.js'), "setInterval(() => {}, 1000);\n");
-  const cordis = join(dir, 'worker.cordis.yml');
-  writeFileSync(cordis, 'fake\n');
-  const fake = spawnTracked(process.execPath, [join(binDir, 'bin.js'), cordis], { detached: true });
+  const fake = spawnTracked(process.execPath, [join(binDir, 'bin.js'), '--print', 'x', '--output-format', 'stream-json'], { detached: true });
   await sleep(500);
   let fakeCmd = null;
   try {
-    const outF = execFileSync('pgrep', ['-fl', 'wpc14-fake-dsh'], { encoding: 'utf8', timeout: 3000 });
+    const outF = execFileSync('pgrep', ['-fl', 'wpc14-fake-agy'], { encoding: 'utf8', timeout: 3000 });
     const line = outF.split('\n').find((l) => l.startsWith(String(fake.pid) + ' '));
     fakeCmd = line ? line.slice(line.indexOf(' ') + 1) : null;
   } catch { fakeCmd = null; }
-  check('pgrep: real command line of the fake runtime', !!fakeCmd);
-  check('pgrep: the real fake-runtime command matches the worker check',
+  check('pgrep: real command line of the fake agy CLI', !!fakeCmd);
+  check('pgrep: the real fake-agy command matches the worker check',
     fakeCmd !== null && isWorkerCommand(fakeCmd) === true);
   try { process.kill(-fake.pid, 'SIGKILL'); } catch {}
   await waitDead(fake.pid);

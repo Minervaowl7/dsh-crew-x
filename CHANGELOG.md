@@ -11,6 +11,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.0] - 2026-12-16
+
+> **⚠️ Breaking Update (No Backwards Compatibility):** `v0.6.0` is a breaking release that is **no longer backwards-compatible** with DSH `0.1.x`–`0.2.x`, Standalone execution mode, or `ds-flash` / `ds-pro` forwarding agents. Users who need to stay on DSH `0.2.x` should pin `dsh-crew-x@0.5.0`.
+
+### ⚠️ DSH Host Compatibility — DSH 0.3.x, React 19.3, Node 24.22.3+
+
+- **DSH 0.3.x support**: `engines.dsh` is now `>=0.3.0-rc.3 <0.4.0-0` (the `0.1.x`–`0.2.x` line is no longer supported). Tested against the DSH `0.3.0-rc.3` host boundary.
+- **React 19.3**: `react` / `react-dom` `peerDependencies` and `devDependencies` upgraded to `^19.3.1`, with `@types/react` at `~19.3`. `src/client/components/DispatchCard.tsx` switches its ref props from the deprecated `MutableRefObject` alias to React 19's `RefObject<T>`; the client stays strict-TS with zero `any`.
+- **Node engine floor**: `engines.node` tightened to `^24.22.3 || >=26.13.1`; CI and release workflows (`node-version: '24.22.3'`) match it.
+
+### 🧩 Hub 0.3 Boundary Fixes
+
+- **`auth: 'anonymous'` + `/ping` loopback guard** (`src/hub/routes.mjs`): every mounted hub route (all 13) now registers `auth: 'anonymous'`, matching the 0.3 `dsh-host-webserver` route-spec contract. `/ping` enforces a loopback-only guard on both `remoteAddress` and the `Host` authority (WHATWG `URL` parsing, IPv6 `[::1]` accepted, userinfo/path/query smuggling rejected), so a non-loopback caller gets `403 { ok: false, error: 'loopback only' }`.
+- **`snapshotEvents()` helper** (`src/hub/persistent-sessions.mjs`, `src/hub/persistent-runner.mjs`): DSH 0.3 sessions expose `snapshotEvents()` instead of a public `.events` field; preset resolution and settled-turn counting now read through the helper (falling back to `.events` when no accessor exists).
+- **Vision adapter 0.3 contract** (`src/vision-route.mjs`): the `deepseek-vision` adapter implements `prepareCall(provider, model, signal)`, `imageRequestPricing()` and `imageRequestTarget()`, so 0.3 LLM host calls resolve the model and stream while stripping image blocks to the delegate provider.
+- **Managed hub URL normalization** (`src/hub-launcher.mjs`): `dsh web` prints its listen URL as `http://127.0.0.1:<port>/?token=...`; `extractHubUrlFromStdout` and `defaultPingUrl` now normalize through `normalizeLoopbackHubUrl`, so the token is never persisted to `managed-hub.json` nor sent on a ping request.
+- **Model selection migration off `agent/request`** (`src/hub/one-shot-runner.mjs`): model routing now calls `agent.model.select()` before `followup()`. The `agent/request` hook no longer rewrites `provider`/`model`/`reasoningEffort` (DSH `dsh-agent-loop` 0.2.2+ fixes the request from `agent.model.current()` in the pre-step and rejects a hook that changes it); only the prompt-side `system-prompt/assemble` variables are rewritten.
+
+### 🪦 Standalone Execution Retired (v0.6.0 Breaking Change)
+
+- **Standalone DSH dispatch is gone**: removed `worker.cordis.yml`, the standalone `startJob` runtime, the 20 `@deepseek-ai/*` `devDependencies`, and the `dshHostRuntime` field from `package.json`; `pnpm-workspace.yaml` drops the `@deepseek-ai/dsh-subprocess-local` build allow. `src/jobs.mjs` is now a pure local CLI job registry. The bundled `lib/server.mjs` references no `@deepseek-ai/*` specifier at all.
+- **Execution mode is `auto | hub` only**: `ExecutionMode` (client types and the `dsh_worker_config` schema) drops `'standalone'`, the settings `RuntimeHubCard` exposes only `auto` / `hub`, and legacy `mode: "standalone"` in `config.json` is normalized to `auto` on read and write. External CLI workers (`worker: "agy"` / `"grok"`) still need no Hub.
+- **Managed Headless Web Hub fails closed**: `mode: "auto"` no longer degrades to standalone. When no DSH Hub is reachable and `hub_auto_start` is off, DSH model-route dispatches fail closed with `HUB_UNAVAILABLE` (persistent dispatches report `PERSISTENT_STANDALONE_UNSUPPORTED` when the Hub is unreachable). Host config docs, playbooks, `.env.example`, `README.md`, and `README.zh.md` were updated accordingly.
+
+### 🧹 Direct-MCP Dispatch & Updated Factory Defaults
+
+- **Updated `GLOBAL_CONFIG_DEFAULTS`** (`src/config-store.mjs`): `default_effort` defaults to `'high'` (was `'max'`), `inline_max_chars` to `50000` (was `20000`), `hub_boot_timeout_sec` to `60` (was `25`), `vision_provider` to `'off'` (was `'claude-code'`), `vision_model` to `''` (was `'haiku'`), and `imagegen_provider` to `'off'` (was `'codex'`), with matching fallbacks across `src/server.mjs`, `src/result-offload.mjs`, `src/hub/one-shot-runner.mjs`, `src/hub-client.mjs`, `src/hub-launcher.mjs`, `src/multimodal.mjs`, and `src/client/components/MultimodalCard.tsx`.
+- **Retired `ds-flash` / `ds-pro` forwarding agents**: removed `templates/agent.core.md` and the 8 generated forwarding agent files across Claude Code, Antigravity, Codex, and Grok. `scripts/sync-host-docs.mjs` now generates and `--check`s only the 4 host playbooks (`templates/playbook.core.md` + `templates/hosts.json`), which document direct MCP calling for both main agents and subagents and require calling `dsh_worker_cancel` on unsettled `job_id`s before abandoning, re-dispatching, or deleting a worktree.
+- **Installer cleanup & status detection** (`src/install/*.mjs`): installers no longer write `ds-flash` / `ds-pro` agent files, detect installed state via MCP config / Playbook, and automatically back up and remove legacy `ds-flash` / `ds-pro` files on both reinstall and uninstall across all 4 hosts.
+
+### 🔄 Upgrade & Usage Notes
+
+- **Existing users**: Upgrade DSH to `0.3.0-rc.3+`, update `dsh-crew-x`, and re-run `node src/install/cli.mjs all` (or the Settings panel's Update action) to auto-backup & remove legacy `ds-flash` / `ds-pro` files and sync the 4-host direct-MCP playbooks (`mode: "standalone"` in `config.json` is auto-normalized to `"auto"`). If staying on DSH `0.2.x`, pin `dsh-crew-x@0.5.0`.
+- **New users**: Install via `dsh plugin --profile web add dsh-crew-x` and connect your hosts with `node src/install/cli.mjs all` (requires Node `^24.22.3 || >=26.13.1` and DSH `>=0.3.0-rc.3 <0.4.0-0`).
+- **Unattended long-running tasks**: When dispatching deliberately long-running unattended tasks to DSH, relax all limit parameters (`default_timeout_seconds` / `timeout_seconds`, `stall_timeout_sec`, `max_steps`, `max_output_tokens`) so legitimate work is not aborted early.
+
+---
+
 ## [0.5.0] - 2026-12-14
 
 ### ⚠️ DSH Host Compatibility

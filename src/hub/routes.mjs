@@ -52,6 +52,7 @@ export function mountHubRoutes({
   const PING_ROUTE = `${ROUTE_BASE}/ping`;
 
   const register = (spec) => webServer.register({
+    auth: 'anonymous',
     ...spec,
     handler: async (...args) => {
       captureRequestUrl(args[0]);
@@ -95,13 +96,16 @@ export function mountHubRoutes({
     kind: 'exact', path: `${ROUTE_BASE}/ping`,
     // `/ping` stays a 200 even while draining: it is the liveness/identity
     // probe, and a hub that is closing is still a hub.
-    handler: (req, res) => sendJson(res, 200, {
-      ok: true,
-      service: 'dsh-crew-hub',
-      managed: lifecycle.isManaged(),
-      draining: lifecycle.isDraining(),
-      ...(lifecycle.isManaged() ? { kind: 'web-managed', profile: lifecycle.profile } : {}),
-    }),
+    handler: (req, res) => {
+      if (!isLoopbackRequest(req)) return sendJson(res, 403, { ok: false, error: 'loopback only' });
+      return sendJson(res, 200, {
+        ok: true,
+        service: 'dsh-crew-hub',
+        managed: lifecycle.isManaged(),
+        draining: lifecycle.isDraining(),
+        ...(lifecycle.isManaged() ? { kind: 'web-managed', profile: lifecycle.profile } : {}),
+      });
+    },
   }));
 
   // WPC14: liveness probe for a ghost job's recorded pid.

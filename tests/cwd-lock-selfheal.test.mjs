@@ -27,6 +27,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHubRouter } from '../src/mcp/hub-router.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -82,12 +83,12 @@ test('acquireCwdLock still takes, refuses, re-takes and honours allowConcurrent'
 
   // 1. A free cwd is acquired, and the holder records who took it.
   const first = acquireCwdLock({
-    cwd, jobId: 'job-a', backend: 'standalone', mode: 'standalone', startedAt: 'start-a',
+    cwd, jobId: 'job-a', backend: 'cli', mode: 'cli', startedAt: 'start-a',
   });
   assert.notEqual(first.holder, null);
   assert.equal(first.holder.jobId, 'job-a');
-  assert.equal(first.holder.backend, 'standalone');
-  assert.equal(first.holder.mode, 'standalone');
+  assert.equal(first.holder.backend, 'cli');
+  assert.equal(first.holder.mode, 'cli');
   assert.equal(first.holder.startedAt, 'start-a');
   assert.equal(first.holder.cwd, normalizeCwd(cwd), 'the holder carries the canonical key');
   assert.deepEqual(holderOf(cwd), first.holder, 'the table holds exactly this holder');
@@ -99,7 +100,7 @@ test('acquireCwdLock still takes, refuses, re-takes and honours allowConcurrent'
     (err) => {
       assert.ok(isCwdLockError(err), `expected a CwdLockError, got ${err?.name}: ${err?.message}`);
       assert.deepEqual(err.holder, {
-        jobId: 'job-a', backend: 'standalone', mode: 'standalone', startedAt: 'start-a', cwd: normalizeCwd(cwd),
+        jobId: 'job-a', backend: 'cli', mode: 'cli', startedAt: 'start-a', cwd: normalizeCwd(cwd),
       });
       assert.match(err.message, /already held by a running worker/);
       assert.match(err.message, /job-a/);
@@ -120,7 +121,7 @@ test('acquireCwdLock still takes, refuses, re-takes and honours allowConcurrent'
   first.release();
   first.release();
   assert.equal(holderOf(cwd), null, 'the released entry is gone');
-  const second = acquireCwdLock({ cwd, jobId: 'job-d', backend: 'standalone', mode: 'standalone', startedAt: 'start-d' });
+  const second = acquireCwdLock({ cwd, jobId: 'job-d', backend: 'cli', mode: 'cli', startedAt: 'start-d' });
   assert.equal(holderOf(cwd).jobId, 'job-d');
 
   // A stale release of the PREVIOUS holder must not free the new one.
@@ -1068,5 +1069,40 @@ test('dsh_worker_result and dsh_worker_cancel release the lock on 404 but never 
         await stub.close();
       }
     }
+  }
+});
+
+test('hubRouter.holderIsStale releases on 404 or settled hub job and keeps on 500 or running', async () => {
+  const stub = makeStubHub();
+  const hubUrl = await stub.listen();
+  try {
+    const router = createHubRouter({
+      getConfig: () => ({ hub_target: 'auto', hub_auto_start: false, hub_profile: 'web', hub_boot_timeout_sec: 5, hub_idle_shutdown_sec: 60 }),
+    });
+    const workspace = tempCwd('holder-stale');
+
+    // 1. Running hub job -> not stale (false)
+    stub.state.jobs.set('hub-run-1', { id: 'hub-run-1', status: 'running', cwd: workspace, tokens: { input: 0, output: 0, reasoning: 0 } });
+    router.recordJobRoute('hub-run-1', { url: hubUrl, kind: 'desktop' });
+    assert.equal(await router.holderIsStale({ jobId: 'hub-run-1', mode: 'hub' }), false);
+
+    // 2. Settled hub job -> stale (true)
+    stub.state.jobs.set('hub-done-1', { id: 'hub-done-1', status: 'done', cwd: workspace, tokens: { input: 0, output: 0, reasoning: 0 } });
+    router.recordJobRoute('hub-done-1', { url: hubUrl, kind: 'desktop' });
+    assert.equal(await router.holderIsStale({ jobId: 'hub-done-1', mode: 'hub' }), true);
+
+    // 3. 404 (unknown job) -> stale (true)
+    router.recordJobRoute('hub-404-1', { url: hubUrl, kind: 'desktop' });
+    assert.equal(await router.holderIsStale({ jobId: 'hub-404-1', mode: 'hub' }), true);
+
+    // 4. 500 -> conservative false (keep lock)
+    stub.state.httpStatus.set('hub-500-1', 500);
+    router.recordJobRoute('hub-500-1', { url: hubUrl, kind: 'desktop' });
+    assert.equal(await router.holderIsStale({ jobId: 'hub-500-1', mode: 'hub' }), false);
+
+    // 5. CLI holder with missing local job -> stale (true)
+    assert.equal(await router.holderIsStale({ jobId: 'cli-missing-1', mode: 'cli' }), true);
+  } finally {
+    await stub.close();
   }
 });

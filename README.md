@@ -16,14 +16,14 @@
   <a href="https://www.npmjs.com/package/dsh-crew-x"><img src="https://img.shields.io/npm/v/dsh-crew-x?style=flat&color=7c3aed&label=npm" alt="npm version" /></a>
   <a href="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/releases"><img src="https://img.shields.io/github/v/release/xiaobaijiadepugongyingpai-coder/dsh-crew-x?include_prereleases&style=flat&color=2563eb&label=release" alt="GitHub Release" /></a>
   <a href="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/actions/workflows/ci.yml"><img src="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A518-1e1b4b?style=flat" alt="Node.js >= 18" /></a>
-  <a href="#quick-start"><img src="https://img.shields.io/badge/DSH-0.1.0--rc.6_~_0.2.2--rc.5-0ea5e9?style=flat" alt="DSH 0.1.0-rc.6 ~ 0.2.2-rc.5 (0.3.0-rc.2 not yet supported)" /></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%5E24.22.3_%7C%7C_%3E%3D26.13.1-1e1b4b?style=flat" alt="Node.js ^24.22.3 || >=26.13.1" /></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/DSH-0.3.0--rc.3_~_0.3.x-0ea5e9?style=flat" alt="DSH 0.3.0-rc.3 ~ 0.3.x" /></a>
   <a href="https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-059669?style=flat" alt="License: MIT" /></a>
   <a href="https://github.com/ZSeven-W/dsh-crew"><img src="https://img.shields.io/badge/Fork-ZSeven--W%2Fdsh--crew-475569?style=flat" alt="Forked from ZSeven-W/dsh-crew" /></a>
 </p>
 
 <p align="center">
-  <a href="#whats-new-in-v050">What's New</a> &nbsp;·&nbsp;
+  <a href="#whats-new-in-v060">What's New</a> &nbsp;·&nbsp;
   <a href="#meet-the-crew">Meet the Crew</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#live-control-plane--demos">Demos &amp; UI</a> &nbsp;·&nbsp;
@@ -36,13 +36,13 @@
 
 ---
 
-## What's New in v0.5.0
+## What's New in v0.6.0
 
-> [!TIP]
-> **`v0.5.0` brings Named Custom Tiers (`custom_tiers`) on top of the `v0.4.0` Managed Headless Web Hub and `v0.4.1` Strict-Typed Modular Architecture:**
-> - **Custom Named Tiers (`custom_tiers`)**: Register up to 64 explicit opt-in `{ id, provider, model, preset }` routes alongside `flash`/`pro` (e.g., `minimax-m4`, `glm-5.4`, `kimi-k3.1-pro`) with per-row live tool-call probing, Issue #1 strict pair allow-listing, Phase 0 `INVALID_TIER` fail-closed validation, and zero-restart hot reload.
-> - **Managed Headless Web Hub (`v0.4.0`)**: No need to keep DSH Desktop open 24/7 — dispatches auto-start a singleton headless `dsh --profile web --no-open --port 0` when needed and shut it down cleanly after idle timeout (`300s`), with `503 HUB_SHUTTING_DOWN` draining retries and pinned per-job/session URLs.
-> - **Engineering Guardrails (`v0.4.1`)**: Decomposed `src/hub/*`, `src/mcp/*`, `src/install/*`, and strict TypeScript `src/client/*` (`0` `any`), `// @ts-check` across all 44 backend `.mjs` modules, SSOT 12-host doc sync, and Ubuntu + Windows CI gates (`492` passing tests).
+> [!WARNING]
+> **`v0.6.0` is a breaking update (no longer backwards-compatible with DSH `0.1.x`–`0.2.x`, Standalone mode, or `ds-flash`/`ds-pro` forwarding agents).** If you must stay on DSH `0.2.x`, pin `dsh-crew-x@0.5.0`.
+> - **DSH 0.3.x compatibility**: `engines.dsh: >=0.3.0-rc.3 <0.4.0-0`, React 19.3 (`^19.3.1`, `@types/react` `~19.3`), and Node `^24.22.3 || >=26.13.1`. Hub 0.3 boundary fixes: `auth: 'anonymous'` route specs + `/ping` loopback guard, `snapshotEvents()` session accessor, `src/vision-route.mjs` `prepareCall` / `imageRequestPricing` / `imageRequestTarget`, `src/hub-launcher.mjs` `?token=` URL normalization, and model selection migrated off the `agent/request` hook onto `agent.model.select()`.
+> - **Standalone & forwarding-agent retirement (breaking)**: `worker.cordis.yml`, the standalone `startJob` runtime, the 20 `@deepseek-ai/*` `devDependencies`, and `dshHostRuntime` are gone (`mode` is `auto | hub` only, failing closed with `HUB_UNAVAILABLE` when no Hub is reachable). The `ds-flash` / `ds-pro` forwarding agents are also retired — main agents and subagents now call `dsh_*` MCP tools directly, and updated factory defaults set `default_effort: 'high'`, `inline_max_chars: 50000`, `hub_boot_timeout_sec: 60`, `vision_provider: 'off'`, `vision_model: ''`, and `imagegen_provider: 'off'`.
+> - **Carried forward**: Named Custom Tiers (`custom_tiers`), Managed Headless Web Hub (`v0.4.0`) with `503 HUB_SHUTTING_DOWN` draining retries and pinned per-job/session URLs, and strict-TS modular guardrails (`v0.4.1`).
 
 ---
 
@@ -95,7 +95,7 @@ node src/install/cli.mjs grok                       # Grok Build CLI
 ```
 
 <details>
-<summary>Alternative: Build from source or run in Standalone fallback mode</summary>
+<summary>Alternative: Build from source or run locally</summary>
 
 **Local development build:**
 
@@ -114,15 +114,17 @@ dsh web
 dsh plugin --profile web add dsh-connect-workbuddy
 ```
 
-**Standalone fallback:** When no DSH Hub is running and `hub_auto_start` is disabled or unavailable, workers can fall back to standalone SDK execution if `DEEPSEEK_API_KEY` is configured in `~/.config/dsh-crew/.env` (see `.env.example`).
+**No standalone fallback (since v0.6.0):** DSH model-route dispatches require a reachable DSH Hub (`hub_target: "auto"` and `hub_auto_start: true` boot a managed headless Web Hub on demand). When no Hub is reachable and `hub_auto_start` is off, dispatches fail closed with `HUB_UNAVAILABLE`. External CLI workers (`worker: "agy"` / `"grok"`) need no Hub at all. `DEEPSEEK_API_KEY` in `~/.config/dsh-crew/.env` is only used by the multimodal / custom-provider integrations (see `.env.example`), never by Hub dispatch.
 
 </details>
 
 > [!IMPORTANT]
 > **Compatibility & Upgrade Notes:**
-> - **Supported DSH Host Versions (`0.3.0-rc.2` not yet supported):** Tested and verified up to **DSH `v0.2.2-rc.5`** (`engines.dsh`: `>=0.1.0-rc.6 <0.3.0-0`, covering the `0.1.x`–`0.2.x` line). **DSH `v0.3.0-rc.2`** (released 2026-12-14, introducing React 19 and upstream Cordis/runtime updates) is **not yet supported** in `v0.5.0` — compatibility adaptation is planned for a follow-up release.
+> - **Supported DSH Host Versions:** Tested and verified against **DSH `0.3.0-rc.3` ~ `0.3.x`** (`engines.dsh`: `>=0.3.0-rc.3 <0.4.0-0`), **React 19.3** (`^19.3.1`), and **Node.js `^24.22.3 || >=26.13.1`**. The DSH `0.1.x`–`0.2.x` line is no longer supported by this release.
+> - **Breaking (v0.6.0):** Standalone execution was retired — `mode: "standalone"` is no longer accepted (`auto | hub` only) and `config.json` entries still carrying it are normalized to `auto`. A DSH model-route dispatch with no reachable Hub and `hub_auto_start: false` fails closed with `HUB_UNAVAILABLE` instead of degrading to a child process. External CLI workers (`worker: "agy"` / `"grok"`) are unaffected.
 > - **Do not mix with upstream:** Never enable `@zseven-w/dsh-crew` and `dsh-crew-x` in the same host simultaneously (MCP tool names collide).
 > - **v0.2.2 defaults (updated in v0.3.1+):** `stall_timeout_sec` defaults to `180` and `on_approval` defaults to `'abort'` (pass `'wait'` to hold for approvals).
+> - **Upgrading to v0.6.0 (from v0.5.x / DSH 0.2.x):** Upgrade DSH to `0.3.0-rc.3+`, update `dsh-crew-x`, and **re-run the installer** (`node src/install/cli.mjs all`, or the Settings panel's Update button) so legacy `ds-flash` / `ds-pro` agent files are automatically backed up and removed and all 4 host playbooks are synced to direct MCP dispatch (`mode: "standalone"` in `config.json` is auto-normalized to `"auto"`). Users who still need DSH `0.2.x` should pin `dsh-crew-x@0.5.0`.
 > - **Upgrading from pre-v0.3.0:** `dsh_run_worker` and `dsh_spawn_worker` were unified into `dsh_swarm_worker` (`task` vs `tasks[]`, `wait: false|true`), and `dsh_worker_result` no longer takes a wait argument. **Re-run the installer** (`node src/install/cli.mjs all`, or the panel's Update button) so your host allowlists drop the two dead rules and pick up `dsh_swarm_worker`.
 
 ---
@@ -195,7 +197,7 @@ dsh plugin --profile web add dsh-connect-workbuddy
     </td>
     <td width="50%" valign="top">
       <strong>Indexed Char Offload</strong><br />
-      Outputs over <code>inline_max_chars</code> (default <code>20000</code>; <code>0</code> forces offload) automatically save to <code>&lt;cwd&gt;/.dsh-reports/</code>, returning a compact summary, 1-based <code>report_index</code> heading ranges, and <code>tail_summary</code>.
+      Outputs over <code>inline_max_chars</code> (default <code>50000</code>; <code>0</code> forces offload) automatically save to <code>&lt;cwd&gt;/.dsh-reports/</code>, returning a compact summary, 1-based <code>report_index</code> heading ranges, and <code>tail_summary</code>.
     </td>
   </tr>
   <tr>
@@ -221,7 +223,7 @@ dsh plugin --profile web add dsh-connect-workbuddy
 | **Dispatch & Waiting** | Split tools + manual `status` polling | Unified `dsh_swarm_worker` + event-driven `/jobs/wait` & `dsh-watch.mjs` (`< 150`-char wake) |
 | **Model Routing & Probe** | Manual `config.json` edits | Visual provider/model dropdowns, custom IDs, per-row one-click tool-call route probe |
 | **Sandbox & Windows ACL** | Global mode; fails on `Win32 5` | 4-tier per-task permissions + ceiling + `%TEMP%\dsh-crew-worktrees` fallback + `win-spawn.mjs` |
-| **Output Management** | Full raw output inlined to host | Char-threshold offload (`inline_max_chars: 20000`) + 1-based `report_index` + `tail_summary` |
+| **Output Management** | Full raw output inlined to host | Char-threshold offload (`inline_max_chars: 50000`) + 1-based `report_index` + `tail_summary` |
 | **Workspace Concurrency** | Strict single worker per CWD | Self-healing exclusive write lock (5 leak paths closed) + `allow_concurrent_cwd` parallel reads |
 | **Stall & Budget Guards** | Unbounded hangs on stalls/loops | `stall_timeout_sec` (`180s`), `on_approval`, `max_steps`, `max_output_tokens`, bounded 5s `dispose()` |
 
@@ -325,7 +327,7 @@ Available in **DSH Hub + Antigravity** (opt-in via DSH Settings or `dsh_worker_c
 | Tool | Purpose | Key Arguments |
 |---|---|---|
 | `dsh_swarm_worker` | Unified dispatch: one task or a batch, blocking or async | `task` \| `tasks[]`, `wait`, `tier`, `effort`, `worker`, `cwd`, `timeout_seconds`, `allow_concurrent_cwd`, `permission`, `preset`, `inline_limit`, `inline_max_chars`, `full_reply`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `persistent`, `session_id` |
-| `dsh_worker_status` | Live Hub / Standalone / CLI jobs & self-healing CWD locks | *(none)* |
+| `dsh_worker_status` | Live Hub / CLI jobs & self-healing CWD locks | *(none)* |
 | `dsh_worker_result` | Instantaneous read of a settled job with `report_index` — never waits or polls | `job_id`, `inline_limit`, `inline_max_chars`, `full_reply` |
 | `dsh_worker_cancel` | Soft-cancel + bounded 5s dispose + release CWD lock | `job_id` |
 | `dsh_worker_config` | Inspect defaults & read-only `custom_tiers`, or override session settings | `persistent_sessions`, `default_tier`, `default_effort`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `inline_max_chars`, `hub_target`, `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, `reset` |
@@ -362,9 +364,9 @@ Exit codes: `0` settled · `1` bad arguments or unreachable Hub · `2` deadline 
 
 ```jsonc
 {
-  "mode": "auto",                                    // auto | hub | standalone
+  "mode": "auto",                                    // auto | hub
   "default_tier": "flash",                           // flash | pro
-  "default_effort": "max",                           // off | high | max
+  "default_effort": "high",                          // off | high | max
   "persistent_sessions": false,                      // Global opt-in toggle
   "persistent_session_idle_timeout_enabled": true,   // Auto-reap idle sessions
   "persistent_session_idle_timeout_minutes": 30,     // Idle TTL (1–1440 min)
@@ -376,24 +378,26 @@ Exit codes: `0` settled · `1` bad arguments or unreachable Hub · `2` deadline 
   "on_approval": "abort",                            // abort | wait on approval/asked
   "max_steps": null,                                 // Hard step cap (null = unlimited)
   "max_output_tokens": null,                         // Hard output token cap (null = unlimited)
-  "inline_max_chars": 20000,                         // >0 threshold | 0 force offload | -1 never offload
+  "inline_max_chars": 50000,                         // >0 threshold | 0 force offload | -1 never offload
   "hub_target": "auto",                              // auto | desktop | web (where a dispatch looks for a hub)
   "hub_auto_start": true,                            // Allow cold-starting a managed web hub
   "hub_idle_shutdown_sec": 300,                      // Idle self-shutdown for a managed hub (0 disables)
   "hub_profile": "web",                              // dsh --profile <name> --no-open --port 0
-  "hub_boot_timeout_sec": 25                         // Seconds to wait for a managed hub to boot (1–120)
+  "hub_boot_timeout_sec": 60                         // Seconds to wait for a managed hub to boot (1–120)
 }
 ```
+
+> **Tip (unattended long-running tasks):** When dispatching deliberately long-running unattended tasks to DSH, relax all limit parameters (`default_timeout_seconds` / `timeout_seconds` up to `7200`, `stall_timeout_sec: 0` or a large window, `max_steps: null`, `max_output_tokens: null`, etc.) so legitimate long-running work is not aborted early.
 
 #### Hub Routing (`hub_target` & the managed web hub)
 
 | Key | Default | Behaviour |
 |---|---|---|
 | `hub_target` | `auto` | `auto` follows the DSH Desktop discovery record (`hub.json` / `hub_url`) first, then a managed web hub; `desktop` pins the Desktop / manual record and never auto-starts; `web` uses the managed headless Web Hub (`managed-hub.json` / on-demand cold start) or `DSHPLUGIN_CREW_HUB` only — never routes to a Desktop hub (`hub.json`) or `hub_url`. |
-| `hub_auto_start` | `true` | Permission bit: may a dispatch cold-start a managed `dsh --profile <profile> --no-open --port 0`? While `false`, only an already-running hub is used and `auto` degrades to standalone. |
+| `hub_auto_start` | `true` | Permission bit: may a dispatch cold-start a managed `dsh --profile <profile> --no-open --port 0`? While `false`, only an already-running hub is used, and dispatches fail closed with `HUB_UNAVAILABLE` when no hub is reachable (standalone fallback was retired in v0.6.0). |
 | `hub_idle_shutdown_sec` | `300` | Idle seconds before an auto-started managed hub exits, counted only while it has no active waiters, no running jobs and no active persistent sessions. `0` disables idle shutdown. |
 | `hub_profile` | `web` | DSH profile passed to `dsh --profile <name> --no-open --port 0`. Non-empty. |
-| `hub_boot_timeout_sec` | `25` | Seconds to wait for a managed hub to become ready before reporting it unreachable (`retryable`). |
+| `hub_boot_timeout_sec` | `60` | Seconds to wait for a managed hub to become ready before reporting it unreachable (`retryable`). |
 
 - **At most one managed hub per machine**: `hub-boot.lock` serialises concurrent cold-starts (a loser waits on the winner) and `managed-hub.json` records the live `{ pid, url, profile, started_at }`, so a second MCP server discovers it instead of spawning a rival.
 - **Pinned routes**: once resolved, a job and its persistent-session follow-up turns stay on that hub URL. Re-resolution is deliberately skipped — a session never migrates mid-life.

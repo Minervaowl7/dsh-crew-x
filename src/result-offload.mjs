@@ -12,9 +12,9 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { parseWorkerSummary } from './summary-parser.mjs';
 
 // Pure-character inline threshold (the primary policy). Independent of the
-// legacy token budget below: 20_000 characters is a human-scale answer, while
+// legacy token budget below: 50_000 characters is a human-scale answer, while
 // 1500 output tokens used to cut perfectly usable replies short.
-export const DEFAULT_INLINE_MAX_CHARS = 20_000;
+export const DEFAULT_INLINE_MAX_CHARS = 50_000;
 // Legacy token/char thresholds, kept exported so older callers and tests keep
 // resolving these symbols instead of crashing on a missing import.
 export const DEFAULT_OUTPUT_TOKEN_LIMIT = 1500;

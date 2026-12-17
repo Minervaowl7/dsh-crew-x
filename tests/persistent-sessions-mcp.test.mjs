@@ -328,7 +328,8 @@ test('PERSISTENT_CLI_UNSUPPORTED for an external CLI worker', async () => {
 });
 
 test('PERSISTENT_STANDALONE_UNSUPPORTED when the hub is unreachable', async () => {
-  // A port nothing listens on: the probe fails, so mode resolves to standalone.
+  // A port nothing listens on: no hub can be resolved, so persistent dispatch
+  // fails closed (standalone execution was retired in v0.6.0).
   const deadPort = 1;
   const { callTool, stop } = await startServer({ stubPort: deadPort });
   try {
@@ -336,26 +337,95 @@ test('PERSISTENT_STANDALONE_UNSUPPORTED when the hub is unreachable', async () =
     const res = await callTool('dsh_swarm_worker', { task: 'x', persistent: true });
     assert.equal(codeOf(res.payload), 'PERSISTENT_STANDALONE_UNSUPPORTED');
     assert.match(res.text, /DSH hub/);
+    assert.match(res.text, /Start DSH/);
+    assert.doesNotMatch(res.text, /fall back to standalone/);
   } finally {
     await stop();
   }
 });
 
-test('PERSISTENT_STANDALONE_UNSUPPORTED when mode is explicitly standalone', async () => {
-  const { callTool, stop } = await startServer();
+test('dsh_worker_config rejects the retired mode: standalone', async () => {
+  const { callTool, request, stop } = await startServer();
   try {
-    await callTool('dsh_worker_config', { persistent_sessions: true, mode: 'standalone' });
-    const res = await callTool('dsh_swarm_worker', { task: 'x', persistent: true });
-    assert.equal(codeOf(res.payload), 'PERSISTENT_STANDALONE_UNSUPPORTED');
+    // The zod enum is now ['auto', 'hub']; 'standalone' is an invalid input, so
+    // the MCP SDK rejects it with -32602 (protocol error on 1.17.x, or isError
+    // tool result carrying "MCP error -32602: ..." on 1.25+/1.32+).
+    const rejected = await request('tools/call', { name: 'dsh_worker_config', arguments: { mode: 'standalone' } });
+    const rejectedText = rejected.error
+      ? String(rejected.error.message ?? '')
+      : (rejected.result?.isError === true
+        ? String((rejected.result.content ?? []).map((c) => c?.text ?? '').join('\n'))
+        : '');
+    assert.ok(
+      rejected.error || rejected.result?.isError === true,
+      `expected an MCP rejection for mode:'standalone', got ${JSON.stringify(rejected)}`,
+    );
+    assert.match(rejectedText, /Invalid arguments for tool dsh_worker_config/);
+    assert.match(rejectedText, /standalone/);
+
+    // The tool schema's enum no longer offers 'standalone' (auto/hub only).
+    const listed = await request('tools/list', {});
+    const cfgSchema = (listed.result?.tools ?? []).find((t) => t.name === 'dsh_worker_config')?.inputSchema ?? {};
+    const modeProp = cfgSchema.properties?.mode ?? {};
+    assert.deepEqual(modeProp.enum, ['auto', 'hub'], JSON.stringify(modeProp));
+
+    // Valid modes still work, and the retired mode never sticks in the session.
+    const auto = await callTool('dsh_worker_config', { mode: 'auto' });
+    assert.equal(auto.isError, false, auto.text);
+    assert.equal(auto.payload.mode, 'auto');
+    const hub = await callTool('dsh_worker_config', { mode: 'hub' });
+    assert.equal(hub.isError, false, hub.text);
+    assert.equal(hub.payload.mode, 'hub');
   } finally {
     await stop();
+  }
+});
+
+test('one-shot DSH dispatch with no reachable hub fails closed with HUB_UNAVAILABLE guidance', async () => {
+  const { callTool, stop } = await startServer({ stubPort: 1 });
+  try {
+    for (const mode of ['auto', 'hub']) {
+      await callTool('dsh_worker_config', { mode });
+      const res = await callTool('dsh_swarm_worker', { task: 'x', cwd: ISOLATED_HOME, wait: true });
+      assert.equal(res.isError, true, `${mode}: DSH dispatch without a hub must fail closed: ${res.text}`);
+      assert.equal(res.payload.code, 'HUB_UNAVAILABLE', `${mode}: ${res.text}`);
+      assert.match(res.payload.error ?? '', /no DSH hub is reachable/);
+      assert.match(res.payload.error ?? '', /Start DSH Desktop or a DSH Web Hub/);
+      assert.match(res.payload.error ?? '', /hub_auto_start: true/);
+      assert.match(res.payload.error ?? '', /worker: "agy" or "grok"/);
+      assert.equal(res.payload.mode, mode);
+      assert.equal(res.payload.hub_target, 'auto');
+      assert.equal(res.payload.hub_auto_start, true);
+      assert.equal(res.payload.id, undefined, 'a refusal must not return a job id');
+      assert.equal(res.payload.status, undefined, 'a refusal must not return a job status');
+    }
+  } finally {
+    await stop();
+  }
+});
+
+test('worker: agy still dispatches without any hub reachable', async () => {
+  // PATH points at an empty dir so the real agy CLI can never launch on this
+  // machine; the job still reaches the local CLI path (and settles on ENOENT).
+  const emptyPath = mkdtempSync(join(tmpdir(), 'dsh-crew-empty-path-'));
+  const { callTool, stop } = await startServer({ stubPort: 1, env: { PATH: emptyPath, Path: emptyPath } });
+  try {
+    // No hub at all. The CLI worker path must not be refused with HUB_UNAVAILABLE:
+    // it reaches the local CLI job path and gets a cli-... job id.
+    const res = await callTool('dsh_swarm_worker', { task: 'say ok', cwd: ISOLATED_HOME, worker: 'agy', wait: false, timeout_seconds: 1 });
+    assert.notEqual(res.payload.code, 'HUB_UNAVAILABLE', `worker=agy must not need a hub: ${res.text}`);
+    assert.notEqual(res.payload.code, 'PERSISTENT_STANDALONE_UNSUPPORTED', res.text);
+    assert.match(String(res.payload.id ?? ''), /^cli-/, res.text);
+  } finally {
+    await stop();
+    rmSync(emptyPath, { recursive: true, force: true });
   }
 });
 
 test('persistent:false alone is a one-shot dispatch, not a feature-flag error', async () => {
   // With the flag off, `persistent: false` names no persistent mode at all, so
   // it must fall through to the ordinary path and fail for a one-shot reason
-  // (here: no hub and no local runtime), never PERSISTENT_SESSIONS_DISABLED.
+  // (here: no reachable hub), never PERSISTENT_SESSIONS_DISABLED.
   const { callTool, stop } = await startServer();
   try {
     const res = await callTool('dsh_swarm_worker', { task: 'x', persistent: false });

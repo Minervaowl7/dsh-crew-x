@@ -1,8 +1,8 @@
 // @ts-check
 // Shared Realm-isolated helpers for host installers (node:* builtins only).
 
-import { copyFileSync, existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { copyFileSync, existsSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -54,4 +54,24 @@ export function removeTomlSection(toml, header) {
 export function tomlString(s) {
   // DEL is the one control character JSON leaves raw and TOML rejects.
   return JSON.stringify(String(s)).replace(/\x7f/g, '\\u007f');
+}
+
+/**
+ * Remove legacy ds-flash / ds-pro agent files left over from older versions,
+ * preserving a timestamped backup of each removed file without touching
+ * other user agents in the same directory.
+ *
+ * @param {string} agentsDir
+ * @param {readonly string[]} filenames
+ * @param {string[]} actions
+ */
+export function cleanupLegacyAgents(agentsDir, filenames, actions) {
+  for (const f of filenames) {
+    const p = join(agentsDir, f);
+    if (existsSync(p)) {
+      backup(p);
+      rmSync(p);
+      actions.push(`removed legacy agent: ${p} (backup kept)`);
+    }
+  }
 }

@@ -68,7 +68,7 @@ export function migrateLegacyConfigDir({ home = homedir() } = {}) {
 /** @type {GlobalConfig} */
 export const GLOBAL_CONFIG_DEFAULTS = {
   default_tier: 'flash',
-  default_effort: 'max',
+  default_effort: 'high',
   mode: 'auto',
   default_timeout_seconds: 1800,
   hub_url: 'http://127.0.0.1:3080',
@@ -79,9 +79,9 @@ export const GLOBAL_CONFIG_DEFAULTS = {
   escalate_on_failure: false,
   // Multimodal bridge: which subscription CLI lends the text-only DS model
   // eyes (describe_image) and a brush (generate_image).
-  vision_provider: 'claude-code', // claude-code | codex | grok | agy | <custom id> | off
-  vision_model: 'haiku', // model passed to the vision CLI; free-form
-  imagegen_provider: 'codex', // codex | agy | grok | <custom id> | off
+  vision_provider: 'off', // claude-code | codex | grok | agy | <custom id> | off
+  vision_model: '', // model passed to the vision CLI; free-form
+  imagegen_provider: 'off', // codex | agy | grok | <custom id> | off
   // User-defined providers, each either an OpenAI-compatible HTTP endpoint or a
   // local command. Entry shape:
   //   { id, name, type: 'api' | 'cli', models: [],
@@ -127,7 +127,7 @@ export const GLOBAL_CONFIG_DEFAULTS = {
   max_output_tokens: null,     // positive int | null (unlimited)
   // Inline result size threshold: >0 = char threshold, 0 = always offload
   // with a heading index, -1 = never offload.
-  inline_max_chars: 20000,     // >0 threshold | 0 force offload | -1 force inline
+  inline_max_chars: 50000,     // >0 threshold | 0 force offload | -1 force inline
   // Hub discovery / managed-launcher defaults (v0.4.0 Batch 1). These only
   // describe where a caller should look for a hub; nothing here starts one.
   //   hub_target: 'auto' follows the DSH Desktop discovery record first and
@@ -141,7 +141,7 @@ export const GLOBAL_CONFIG_DEFAULTS = {
   // DSH profile a managed hub boots with (`dsh --profile <hub_profile> web`).
   hub_profile: 'web',
   // Seconds a managed-hub boot may take before it is reported as timed out.
-  hub_boot_timeout_sec: 25,
+  hub_boot_timeout_sec: 60,
 };
 
 /** @returns {GlobalConfig} */
@@ -149,6 +149,9 @@ export function readGlobalConfig() {
   const raw = readJson(getGlobalConfigFile(), {});
   const parsed = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const merged = { ...GLOBAL_CONFIG_DEFAULTS, ...parsed };
+  // v0.6.0 retired standalone execution: a legacy config.json still on disk
+  // with mode: 'standalone' is normalized to 'auto' so old installs keep working.
+  if (String(merged.mode) === 'standalone') merged.mode = 'auto';
   merged.custom_tiers = normalizeCustomTiers(merged.custom_tiers);
   return merged;
 }
@@ -169,6 +172,8 @@ export function writeGlobalConfig(patch) {
   if (validatedCustomTiers !== undefined) {
     next.custom_tiers = validatedCustomTiers;
   }
+  // v0.6.0 retired standalone execution: never persist the retired mode.
+  if (String(next.mode) === 'standalone') next.mode = 'auto';
   writeFileSync(getGlobalConfigFile(), JSON.stringify(next, null, 2) + '\n');
   return next;
 }

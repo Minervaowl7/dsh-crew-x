@@ -39,7 +39,7 @@ import {
 /** @typedef {import('./types.d.ts').GlobalConfig} GlobalConfig */
 /** @typedef {import('./types.d.ts').SessionConfig} SessionConfig */
 
-const server = new McpServer({ name: 'dsh-crew-x', version: '0.5.0' });
+const server = new McpServer({ name: 'dsh-crew-x', version: '0.6.0' });
 
 const tierSchema = z.string().min(1).optional().describe('Worker model tier ("flash", "pro", or a configured custom tier id; custom tiers require explicit opt-in from the user). flash = mechanical, well-scoped work (single-file edits, lookups, formatting); pro = multi-file changes, debugging, design judgment. Omit to use the session default. Ignored when worker= is set.');
 const effortSchema = z.enum(['off', 'high', 'max']).optional().describe('Reasoning effort for the worker. Omit to use the session default. With worker= it only applies when passed explicitly and the profile supports it (agy maps to low/medium/high).');
@@ -55,7 +55,7 @@ const stallTimeoutSecSchema = z.number().int().min(0).max(7200).optional().descr
 const onApprovalSchema = z.enum(['abort', 'wait']).optional().describe('Policy when DSH emits approval/asked: "abort" (default) fails fast with stopReason="approval_required"; "wait" keeps waiting.');
 const maxStepsSchema = z.number().int().positive().nullable().optional().describe('Hard cap on agent steps (null = unlimited, default null). Exceeding stops cleanly with stopReason="budget_exceeded".');
 const maxOutputTokensSchema = z.number().int().positive().nullable().optional().describe('Hard cap on cumulative output tokens (null = unlimited, default null). Exceeding stops cleanly with stopReason="budget_exceeded".');
-const inlineMaxCharsSchema = z.number().int().min(-1).optional().describe('Inline result char threshold (default 20000; 0 = always offload with heading index; -1 = never offload).');
+const inlineMaxCharsSchema = z.number().int().min(-1).optional().describe('Inline result char threshold (default 50000; 0 = always offload with heading index; -1 = never offload).');
 
 // Session-level configuration: re-reads global config on each dispatch and
 // layers explicit per-session overrides from `dsh_worker_config` on top.
@@ -89,13 +89,13 @@ function buildSessionConfig(base, overrides) {
     hub_auto_start: base.hub_auto_start ?? true,
     hub_idle_shutdown_sec: base.hub_idle_shutdown_sec ?? 300,
     hub_profile: base.hub_profile ?? 'web',
-    hub_boot_timeout_sec: base.hub_boot_timeout_sec ?? 25,
+    hub_boot_timeout_sec: base.hub_boot_timeout_sec ?? 60,
     persistent_sessions: base.persistent_sessions ?? false,
     stall_timeout_sec: base.stall_timeout_sec ?? 180,
     on_approval: base.on_approval ?? 'abort',
     max_steps: base.max_steps ?? null,
     max_output_tokens: base.max_output_tokens ?? null,
-    inline_max_chars: base.inline_max_chars ?? 20000,
+    inline_max_chars: base.inline_max_chars ?? 50000,
     ...safeOverrides,
     // MCP sessions cannot self-authorize or override custom_tiers.
     custom_tiers: normalizeCustomTiers(base.custom_tiers),
@@ -159,7 +159,7 @@ const dispatchSwarmWorker = createSwarmDispatcher({
 
 server.registerTool('dsh_swarm_worker', {
   title: 'Dispatch one DSH worker or a swarm',
-  description: 'Dispatch one self-contained task with task, or a batch with tasks[]. Each batch item may override tier, effort, worker, cwd, permission, preset, execution budgets and inline-result defaults. wait:false (default) enqueues and returns jobs, job_ids and a ready-to-run watch_cmd; wait:true waits in bounded slices and returns results. All items are validated and their cwd locks reserved before anything starts, so a bad item or a same-cwd double-write refuses the whole batch. worker= names an explicitly requested external CLI and bypasses model tiers; every DSH route must be in the globally configured allow list. persistent:true or session_id is single-task, hub-only and blocking (wait:true by default); persistent arguments on a batch or with explicit wait:false are refused. Persistent sessions never auto-escalate. Batch waits never auto-escalate individual flash failures to pro. A single failed blocking flash task may retry once on pro only when that route is allowed. Close finished persistent sessions with dsh_session_close.',
+  description: 'Dispatch one self-contained task with task, or a batch with tasks[]. Each batch item may override tier, effort, worker, cwd, permission, preset, execution budgets and inline-result defaults. wait:false (default) enqueues and returns jobs, job_ids and a ready-to-run watch_cmd; wait:true waits in bounded slices and returns results. All items are validated and their cwd locks reserved before anything starts, so a bad item or a same-cwd double-write refuses the whole batch. worker= names an explicitly requested external CLI and bypasses model tiers; every DSH route must be in the globally configured allow list. DSH model-route dispatches require a reachable DSH Hub (no standalone DSH fallback; start DSH Desktop / a DSH Web Hub or enable hub_auto_start, or use worker: "agy" | "grok" which needs no Hub). persistent:true or session_id is single-task, hub-only and blocking (wait:true by default); persistent arguments on a batch or with explicit wait:false are refused. Persistent sessions never auto-escalate. Batch waits never auto-escalate individual flash failures to pro. A single failed blocking flash task may retry once on pro only when that route is allowed. Close finished persistent sessions with dsh_session_close.',
   inputSchema: swarmWorkerShape,
 }, dispatchSwarmWorker);
 
@@ -208,7 +208,7 @@ server.registerTool('dsh_worker_config', {
     enabled: z.boolean().optional().describe('false = refuse all worker dispatch this session'),
     default_tier: z.enum(['flash', 'pro']).optional(),
     default_effort: z.enum(['off', 'high', 'max']).optional(),
-    mode: z.enum(['auto', 'hub', 'standalone']).optional(),
+    mode: z.enum(['auto', 'hub']).optional().describe('Where DSH worker sessions run: "auto" (default) picks a reachable DSH Hub, following hub_target/hub_auto_start, and fails closed when none is reachable; "hub" requires a DSH Hub. Standalone DSH execution was retired in v0.6.0. External CLI workers (worker: "agy" | "grok") bypass this setting and never need a Hub.'),
     default_timeout_seconds: z.number().int().positive().max(7200).optional(),
     tier_policy: z.enum(['auto', 'flash-only', 'pro-only']).optional().describe('flash-only / pro-only clamp every dispatch to one tier'),
     escalate_on_failure: z.boolean().optional().describe('retry a failed blocking single flash run once on an allowed pro route'),
@@ -231,7 +231,7 @@ server.registerTool('dsh_worker_config', {
     hub_auto_start: z.boolean().optional().describe('Auto-start a managed headless web hub on demand when no hub is reachable (default true).'),
     hub_idle_shutdown_sec: z.number().int().min(0).max(86400).optional().describe('Idle self-shutdown timeout in seconds for an auto-started managed web hub (default 300; 0 disables).'),
     hub_profile: z.string().min(1).optional().describe('DSH profile passed to `dsh --profile <name> --no-open --port 0` when auto-starting a managed web hub (default "web").'),
-    hub_boot_timeout_sec: z.number().int().min(1).max(120).optional().describe('Boot timeout in seconds when waiting for an auto-started managed web hub (default 25).'),
+    hub_boot_timeout_sec: z.number().int().min(1).max(120).optional().describe('Boot timeout in seconds when waiting for an auto-started managed web hub (default 60).'),
     reset: z.boolean().optional().describe('true = restore all global defaults first; the draft is validated before committing'),
   },
 }, async ({ reset, ...patch }) => {

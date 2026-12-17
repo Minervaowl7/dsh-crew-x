@@ -2,9 +2,11 @@
 // WPC14: liveness probing and verified killing of ghost worker processes.
 //
 // Ghost rows on the jobs board record the pid (and process-group id) of the
-// OS process a job ran in. Standalone runtimes and agy/grok CLI workers are
-// independent processes: when their dispatching host dies, the process can
-// survive as a true orphan. This module backs the hub endpoints
+// OS process a job ran in. agy/grok CLI workers are independent processes:
+// when their dispatching host dies, the process can survive as a true orphan.
+// (v0.6.0 retired the standalone DSH runtime: DSH worker jobs run inside a
+// Hub now, so only the external CLI shapes below are spawnable here.)
+// This module backs the hub endpoints
 // (/_dsh/dsh-crew/proc-alive and /_dsh/dsh-crew/proc-kill):
 //
 //   1. Is pid alive? process.kill(pid, 0) - the same probe the status shard
@@ -13,10 +15,6 @@
 //      by an unrelated process since the job died, so the kill path reads the
 //      process command line (ps/CIM) and refuses unless it matches a process
 //      shape this plugin actually spawns. Verified shapes (not guessed):
-//        - standalone DSH runtime: `node .../dsh-sdk-jsonrpc-demo/lib/bin.js
-//          .../worker.cordis.yml`. jobs.mjs spawns node_modules/.bin/dsh-jsonrpc-agent,
-//          a shim whose exec line is `exec node "$basedir/../@deepseek-ai/dsh-sdk-jsonrpc-demo/lib/bin.js" "$@"`
-//          (verified from the shim's cmd-shim-target) with args [worker.cordis.yml].
 //        - agy: `.../agy --print <task> --output-format stream-json
 //          --dangerously-skip-permissions --mode accept-edits --print-timeout Ns ...`
 //          (worker-profiles.mjs cli: 'agy' + cli-workers.mjs buildArgs; the
@@ -24,11 +22,13 @@
 //        - grok: `.../grok -p <task> --output-format streaming-messages-json
 //          --include-partial-messages --permission-mode bypassPermissions ...`
 //          (same two sources; native binary at ~/.local/bin/grok here).
-//        - Windows PowerShell shim: the pnpm/npm .ps1 wrapper is
-//          `powershell.exe ... node_modules\.bin\dsh-jsonrpc-agent.ps1 ...
-//          worker.cordis.yml` (same exec target as the POSIX /bin/sh shim
-//          above). Only the -File shape counts: an inline -Command payload is
-//          arbitrary user code, never a shape this plugin spawns.
+//        - node/node.exe wrapping an unwrapped agy/grok CLI entry point script:
+//          the same CLI markers must appear in the command line.
+//        - Windows PowerShell shim: pnpm/npm wraps a bin as a `.ps1` launched by
+//          `powershell.exe/pwsh -File ...\agy.ps1` (or `grok.ps1`) with the
+//          same per-CLI markers. Only the -File shape counts: an inline
+//          -Command payload is arbitrary user code, never a shape this plugin
+//          spawns.
 //
 // On win32 a pgid request cannot become kill(-pgid): Windows has no POSIX
 // process groups. It is degraded - after the same command-line verification -
@@ -117,9 +117,11 @@ export function isWorkerCommand(command) {
   const executable = /^(?:"([^"]+)"|'([^']+)'|([^\s]+))/.exec(cmd);
   const first = executable?.[1] ?? executable?.[2] ?? executable?.[3] ?? '';
   const base = (first.split('/').pop() ?? '').split('\\').pop().toLowerCase();
+  const cliMarkers = (text) => (/--output-format\s+stream-json/.test(text) && /\bagy\b/i.test(text))
+    || (/streaming-messages-json|--include-partial-messages/.test(text) && /\bgrok\b/i.test(text));
   if (base === 'node' || base === 'node.exe') {
-    // Standalone runtime: node .../@deepseek-ai/dsh-sdk-jsonrpc-demo/lib/bin.js .../worker.cordis.yml
-    return /dsh-sdk-jsonrpc-demo/i.test(cmd) && /worker\.cordis\.yml/.test(cmd);
+    // Unwrapped CLI entry script: node .../agy/bin.js --print x --output-format stream-json
+    return cliMarkers(cmd);
   }
   if (base === 'agy' || base === 'agy.exe') {
     // agy --print <task> --output-format stream-json --dangerously-skip-permissions ...
@@ -129,20 +131,26 @@ export function isWorkerCommand(command) {
     // grok -p <task> --output-format streaming-messages-json --include-partial-messages ...
     return /streaming-messages-json/.test(cmd) || /--include-partial-messages/.test(cmd);
   }
-  if (base === 'sh' || base === 'bash' || base === 'dash' || base === 'zsh') {
-    // Transient window where the pnpm shim itself is still the live process:
-    // /bin/sh .../node_modules/.bin/dsh-jsonrpc-agent .../worker.cordis.yml
-    return /\bdsh-jsonrpc-agent\b/i.test(cmd) && /worker\.cordis\.yml/.test(cmd);
-  }
   if (base === 'powershell' || base === 'powershell.exe' || base === 'pwsh' || base === 'pwsh.exe') {
-    // Windows pnpm/npm .ps1 shim launching the standalone DSH runtime:
-    // powershell.exe ... node_modules\.bin\dsh-jsonrpc-agent.ps1 ... worker.cordis.yml
+    // Windows pnpm/npm .ps1 shim launching an external CLI:
+    // powershell.exe ... agy.ps1 ... --output-format stream-json
+    // powershell.exe ... grok.ps1 ... --output-format streaming-messages-json
     //
     // Only the -File shape is a shim. An inline command (-Command/-c/
     // -EncodedCommand) is arbitrary code the user typed: it is never a process
     // shape this plugin spawns, even when its payload mentions the markers.
-    if (/(?:^|\s)-(?:command|encodedcommand|c)(?=\s|$)/i.test(cmd)) return false;
-    return /\bdsh-jsonrpc-agent(?:\.ps1)?\b/i.test(cmd) && /worker\.cordis\.yml/.test(cmd);
+    if (/(?:^|\s)-(?:command|encodedcommand|c)(?=[\s:]|$)/i.test(cmd)) return false;
+    const fileMatch = /(?:^|\s)-file\s+(?:"([^"]+)"|'([^']+)'|([^\s]+))/i.exec(cmd);
+    if (!fileMatch) return false;
+    const script = (fileMatch[1] ?? fileMatch[2] ?? fileMatch[3] ?? '').trim();
+    const scriptBase = (script.split('/').pop() ?? '').split('\\').pop().toLowerCase();
+    if (scriptBase === 'agy' || scriptBase === 'agy.ps1') {
+      return /--output-format\s+stream-json/.test(cmd);
+    }
+    if (scriptBase === 'grok' || scriptBase === 'grok.ps1') {
+      return /streaming-messages-json/.test(cmd) || /--include-partial-messages/.test(cmd);
+    }
+    return false;
   }
   return false;
 }
@@ -150,16 +158,16 @@ export function isWorkerCommand(command) {
 const NOT_A_WORKER_ZH = (pid, command) =>
   '拒绝杀死 pid ' + pid + '：其命令行不匹配任何 dsh-crew 工作进程特征（该 pid 可能已被系统回收复用）。\n' +
   '命令行：' + command + '\n' +
-  '可杀特征：standalone DSH 运行时（…dsh-sdk-jsonrpc-demo… worker.cordis.yml）、' +
-  'Windows PowerShell shim（powershell/pwsh -File …dsh-jsonrpc-agent.ps1… worker.cordis.yml）、' +
-  'agy（…--output-format stream-json…）、grok（…streaming-messages-json…）。';
+  '可杀特征：agy（…--output-format stream-json…）、grok（…streaming-messages-json…）、' +
+  '未加壳的 node agy/grok CLI 脚本、' +
+  'Windows PowerShell shim（powershell/pwsh -File …agy.ps1/grok.ps1… + 对应 CLI 标记）。';
 
 const NOT_A_WORKER_EN = (pid, command) =>
   'Refusing to kill pid ' + pid + ': its command line matches no process shape dsh-crew spawns (the pid may have been recycled).\n' +
   'command: ' + command + '\n' +
-  'Accepted shapes: standalone DSH runtime (…dsh-sdk-jsonrpc-demo… worker.cordis.yml), ' +
-  'Windows PowerShell shim (powershell/pwsh -File …dsh-jsonrpc-agent.ps1… worker.cordis.yml), ' +
-  'agy (…--output-format stream-json…), grok (…streaming-messages-json…).';
+  'Accepted shapes: agy (…--output-format stream-json…), grok (…streaming-messages-json…), ' +
+  'unwrapped node agy/grok CLI scripts, ' +
+  'Windows PowerShell shim (powershell/pwsh -File …agy.ps1/grok.ps1… plus the matching CLI marker).';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

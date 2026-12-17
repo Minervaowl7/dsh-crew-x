@@ -1,6 +1,6 @@
 export type TierName = 'flash' | 'pro';
 export type EffortLevel = 'off' | 'high' | 'max';
-export type CrewMode = 'auto' | 'hub' | 'standalone';
+export type CrewMode = 'auto' | 'hub';
 export type HubTarget = 'auto' | 'desktop' | 'web';
 export type OnApprovalPolicy = 'abort' | 'wait';
 export type WorkerPermission = 'read-only' | 'workspace-write' | 'auto' | 'full-access';

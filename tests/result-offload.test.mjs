@@ -53,15 +53,15 @@ test('resolveOffloadLimits keeps the legacy token/char thresholds for inline_lim
   assert.throws(() => resolveOffloadLimits(12.5), RangeError);
 });
 
-test('default policy is a pure 20,000-character budget, independent of output tokens', () => {
-  assert.equal(DEFAULT_INLINE_MAX_CHARS, 20_000);
+test('default policy is a pure 50,000-character budget, independent of output tokens', () => {
+  assert.equal(DEFAULT_INLINE_MAX_CHARS, 50_000);
 
   // Token counts no longer drive the default decision...
   assert.equal(shouldOffloadResult({ result: 'a'.repeat(8_000), tokens: { output: 2_500 } }), false);
-  assert.equal(shouldOffloadResult({ result: 'a'.repeat(20_000), tokens: { output: 99_999 } }), false);
-  // ...characters do, and the boundary is exact (> 20_000).
-  assert.equal(shouldOffloadResult({ result: 'a'.repeat(20_001) }), true);
-  assert.equal(shouldOffloadResult({ result: 'a'.repeat(21_000), tokens: { output: 1 } }), true);
+  assert.equal(shouldOffloadResult({ result: 'a'.repeat(50_000), tokens: { output: 99_999 } }), false);
+  // ...characters do, and the boundary is exact (> 50_000).
+  assert.equal(shouldOffloadResult({ result: 'a'.repeat(50_001) }), true);
+  assert.equal(shouldOffloadResult({ result: 'a'.repeat(51_000), tokens: { output: 1 } }), true);
   assert.equal(shouldOffloadResult({ result: '' }), false);
 
   // An out-of-range char budget is a caller error, not a silent fallback.
@@ -91,45 +91,45 @@ test('default policy is a pure 20,000-character budget, independent of output to
   assert.equal(passthrough.summary_missing, true); // no summary block in this body
   assert.equal(existsSync(join(ws, '.dsh-reports')), false);
 
-  // Exactly 20,000 chars still travels inline.
-  const exactlyTwentyK = offloadWorkerResult({
-    id: 'job-20k',
+  // Exactly 50,000 chars still travels inline.
+  const exactlyFiftyK = offloadWorkerResult({
+    id: 'job-50k',
     status: 'done',
     cwd: ws,
     tokens: { input: 1, output: 9_000, reasoning: 0 },
-    result: 'b'.repeat(20_000),
+    result: 'b'.repeat(50_000),
   }, opts);
-  assert.equal(exactlyTwentyK.result.length, 20_000);
-  assert.equal(exactlyTwentyK.report_path, undefined);
+  assert.equal(exactlyFiftyK.result.length, 50_000);
+  assert.equal(exactlyFiftyK.report_path, undefined);
   assert.equal(existsSync(join(ws, '.dsh-reports')), false);
 
-  // 20,001 chars is the first offloaded size.
+  // 50,001 chars is the first offloaded size.
   const overByOne = offloadWorkerResult({
-    id: 'job-20k1',
+    id: 'job-50k1',
     status: 'done',
     cwd: ws,
     tokens: { input: 1, output: 1, reasoning: 0 },
     toolCalls: 0,
-    result: 'c'.repeat(20_001),
+    result: 'c'.repeat(50_001),
   }, opts);
   assert.equal('result' in overByOne, false);
   assert.equal(isAbsolute(overByOne.report_path), true);
   assert.equal(existsSync(overByOne.report_path), true);
   assert.equal(overByOne.report_index.path, overByOne.report_path);
-  assert.ok(overByOne.report_index.total_chars > 20_001);
-  assert.ok(readFileSync(overByOne.report_path, 'utf8').includes('c'.repeat(20_001)));
+  assert.ok(overByOne.report_index.total_chars > 50_001);
+  assert.ok(readFileSync(overByOne.report_path, 'utf8').includes('c'.repeat(50_001)));
 
-  // 21,000 chars (the size every "large" fixture uses) offloads too.
+  // 51,000 chars (the size every "large" fixture uses) offloads too.
   const overByThousand = offloadWorkerResult({
-    id: 'job-21k',
+    id: 'job-51k',
     status: 'done',
     cwd: ws,
     tokens: { input: 1, output: 1, reasoning: 0 },
-    result: 'd'.repeat(21_000),
+    result: 'd'.repeat(51_000),
   }, opts);
   assert.equal('result' in overByThousand, false);
   assert.equal(overByThousand.report_index.path, overByThousand.report_path);
-  assert.ok(readFileSync(overByThousand.report_path, 'utf8').includes('d'.repeat(21_000)));
+  assert.ok(readFileSync(overByThousand.report_path, 'utf8').includes('d'.repeat(51_000)));
 });
 
 test('offload precedence: full_reply / -1 forbid offload, 0 forces it, inline_max_chars outranks inline_limit', () => {
@@ -174,11 +174,11 @@ test('small done results stay inline with parsed summary and create no report fi
   assert.equal(existsSync(join(ws, '.dsh-reports')), false);
 });
 
-test('done results over the 20,000-char default offload to <cwd>/.dsh-reports, keep .gitignore idempotent, and omit result unless fullReply', () => {
+test('done results over the 50,000-char default offload to <cwd>/.dsh-reports, keep .gitignore idempotent, and omit result unless fullReply', () => {
   const ws = mkdtempSync(join(ISOLATED_HOME, 'ws-large-'));
   writeFileSync(join(ws, '.gitignore'), 'node_modules/', 'utf8'); // deliberately no trailing newline
 
-  const longBody = 'x'.repeat(21_000);
+  const longBody = 'x'.repeat(51_000);
   const view = {
     id: 'job-large-1',
     status: 'done',
@@ -255,7 +255,7 @@ test('unwritable primary directory falls back safely to isolated fallbackRoot/<w
     permission: 'read-only',
     tokens: { input: 50, output: 2000, reasoning: 0 },
     toolCalls: 2,
-    result: `VERDICT: PASS\nFINDINGS:\n- none\n\n${'e'.repeat(21_000)}`,
+    result: `VERDICT: PASS\nFINDINGS:\n- none\n\n${'e'.repeat(51_000)}`,
   };
 
   // Simulate EACCES on primary directory while allowing fallbackRoot writes.
@@ -281,7 +281,7 @@ test('unwritable primary directory falls back safely to isolated fallbackRoot/<w
     },
   };
 
-  // Triggered by the default 20,000-char policy (the 2,000 output tokens alone
+  // Triggered by the default 50,000-char policy (the 2,000 output tokens alone
   // would no longer offload anything).
   const out = offloadWorkerResult(baseView, {
     fallbackRoot: fbRoot,
@@ -659,7 +659,7 @@ test('MCP server integrates summary contract, offload, inline_max_chars, legacy 
             toolCalls: 2,
             result: isMedium
               ? 'VERDICT: PASS\nFINDINGS:\n- none\n\nMedium detail.'
-              : `VERDICT: PASS\nFINDINGS:\n- none\n\n${'L'.repeat(21000)}`,
+              : `VERDICT: PASS\nFINDINGS:\n- none\n\n${'L'.repeat(51000)}`,
           };
       hubJobs.set(id, job);
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -777,7 +777,7 @@ test('MCP server integrates summary contract, offload, inline_max_chars, legacy 
       name: 'dsh_worker_config',
       arguments: {},
     })).result.content[0].text);
-    assert.equal(cfgDefault.inline_max_chars, 20000);
+    assert.equal(cfgDefault.inline_max_chars, 50000);
     assert.equal(cfgDefault.max_steps, null);
     assert.equal(cfgDefault.max_output_tokens, null);
     assert.equal(cfgDefault.stall_timeout_sec, 180);
@@ -802,9 +802,9 @@ test('MCP server integrates summary contract, offload, inline_max_chars, legacy 
       arguments: { mode: 'hub', report_dir: customDir },
     })).result.content[0].text);
     assert.equal(cfg1.report_dir, customDir);
-    assert.equal(cfg1.inline_max_chars, 20000);
+    assert.equal(cfg1.inline_max_chars, 50000);
 
-    // 1. Large read-only blocking run -> offloaded by the 20,000-char default to
+    // 1. Large read-only blocking run -> offloaded by the 50,000-char default to
     //    the custom report_dir, with summary parsed and result omitted.
     const runLarge = await request('tools/call', {
       name: 'dsh_swarm_worker',

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync }
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { migrateLegacyConfigDir, readJson } from '../config-store.mjs';
-import { backup, LEGACY_MCP_TOOLS, ROOT } from './shared.mjs';
+import { backup, cleanupLegacyAgents, LEGACY_MCP_TOOLS, ROOT } from './shared.mjs';
 
 // ---------- agy (Antigravity CLI) ----------
 export const AGY_MCP_TIMEOUT_SECONDS = 7200;
@@ -144,7 +144,7 @@ export function formatAgyDesktopPermissionsText(opts = {}) {
 export function agyStatus({ home = homedir() } = {}) {
   const agyMcp = readJson(join(home, '.gemini', 'config', 'mcp_config.json'), {});
   const agyInstalled = !!(agyMcp.mcpServers && agyMcp.mcpServers['dsh-crew'])
-    || existsSync(join(home, '.gemini', 'config', 'agents', 'ds-flash.md'));
+    || existsSync(join(home, '.gemini', 'config', 'skills', 'dsh-playbook', 'SKILL.md'));
   const agySettings = readJson(join(home, '.gemini', 'antigravity-cli', 'settings.json'), {});
   const agyAllow = Array.isArray(agySettings.permissions?.allow) ? agySettings.permissions.allow : [];
   const agySafeAllowed = AGY_SAFE_PERMISSION_RULES.every((r) => agyAllow.includes(r));
@@ -201,17 +201,8 @@ export function installAgy(opts = {}) {
   writeFileSync(mcpFile, JSON.stringify(cfg, null, 2) + '\n');
   actions.push(`mcp: registered dsh-crew (node ${serverPath}) in ${mcpFile}`);
 
-  // 2. Agent definitions (no path rendering needed — agy reads the global MCP
-  //    config itself, so the roles never embed a server path).
-  const agentsDir = join(home, '.gemini', 'config', 'agents');
-  mkdirSync(agentsDir, { recursive: true });
-  for (const f of ['ds-flash.md', 'ds-pro.md']) {
-    const dest = join(agentsDir, f);
-    const b = backup(dest);
-    if (b) actions.push(`backup: ${b}`);
-    writeFileSync(dest, readFileSync(join(ROOT, 'agy', 'agents', f), 'utf8'));
-    actions.push(`agent: ${dest}`);
-  }
+  // 2. Clean up legacy ds-flash / ds-pro agent definitions from older versions.
+  cleanupLegacyAgents(join(home, '.gemini', 'config', 'agents'), ['ds-flash.md', 'ds-pro.md'], actions);
 
   // 3. Skills (agy's command/prompt packaging — /skills in the CLI).
   for (const s of ['dsh-config', 'dsh-status', 'dsh-playbook']) {
@@ -305,14 +296,7 @@ export function uninstallAgy({ home = homedir() } = {}) {
     }
   }
 
-  for (const f of ['ds-flash.md', 'ds-pro.md']) {
-    const p = join(home, '.gemini', 'config', 'agents', f);
-    if (existsSync(p)) {
-      backup(p);
-      rmSync(p);
-      actions.push(`removed: ${p} (backup kept)`);
-    }
-  }
+  cleanupLegacyAgents(join(home, '.gemini', 'config', 'agents'), ['ds-flash.md', 'ds-pro.md'], actions);
 
   for (const s of ['dsh-config', 'dsh-status', 'dsh-playbook']) {
     const dir = join(home, '.gemini', 'config', 'skills', s);

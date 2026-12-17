@@ -1,6 +1,6 @@
 {
   "name": "dsh-crew-x",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "main": "./src/hub/index.mjs",
   "icon": "./docs/assets/icon-180.png",
@@ -11,8 +11,8 @@
     "url": "https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/issues"
   },
   "engines": {
-    "node": ">=18.0.0",
-    "dsh": ">=0.1.0-rc.6 <0.3.0-0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.3.0-rc.3 <0.4.0-0"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -64,57 +64,14 @@
     "./package.json": "./package.json"
   },
   "peerDependencies": {
-    "react": "^18.0.0",
-    "react-dom": "^18.0.0"
-  },
-  "dshHostRuntime": {
-    "_comment": "Documentation only - these @deepseek-ai/* packages are provided by the DSH HOST at runtime (worker.cordis.yml composition + host profile), never by this package. They were peerDependencies in <=0.1.0-rc.2, but npm 7+ auto-installs peers (optional ones included when placeable), and the pinned versions ERESOLVE against the host newer transitive tree (issue #3): a plain npm install of @zseven-w/dsh-crew failed. Keep these pins in sync with the DSH version this release is tested against (README badge).",
-    "@deepseek-ai/dsh-agent": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-agent-presets": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-agent-spine-demo": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-bash-local": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-compaction-basic": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-fs-local": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-fs-observation-policy": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-llm": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-llm-deepseek": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-sandbox-local": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-sandbox-policy": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-sdk-client": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-sdk-jsonrpc-demo": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-sdk-jsonrpc-server": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-session": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-session-persistence-jsonl": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-subprocess-local": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-token-meter": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-tool-fs": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-tool-todo": "0.1.0-rc.6"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-agent": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-agent-presets": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-agent-spine-demo": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-bash-local": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-compaction-basic": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-fs-local": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-fs-observation-policy": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-llm": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-llm-deepseek": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-sandbox-local": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-sandbox-policy": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-sdk-client": "^0.1.0-rc.5",
-    "@deepseek-ai/dsh-sdk-jsonrpc-demo": "^0.1.0-rc.5",
-    "@deepseek-ai/dsh-sdk-jsonrpc-server": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-session": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-session-persistence-jsonl": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-subprocess-local": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-token-meter": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-tool-fs": "0.1.0-rc.6",
-    "@deepseek-ai/dsh-tool-todo": "0.1.0-rc.6",
-    "@types/react": "^18.3.0",
+    "@types/react": "~19.3",
     "esbuild": "^0.28.2",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsdown": "^0.12.0",
     "typescript": "^5.6.0"
   },
@@ -148,7 +105,6 @@
     "scripts",
     "!scripts/capture-ui.mjs",
     "!scripts/demo-persistent.tape",
-    "agents",
     "commands",
     "codex",
     "agy",
@@ -156,7 +112,6 @@
     "statusline",
     "templates",
     "cordis.patch.yml",
-    "worker.cordis.yml",
     ".claude-plugin",
     ".mcp.json",
     "README.md",

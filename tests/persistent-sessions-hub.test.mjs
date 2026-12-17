@@ -53,11 +53,12 @@ after(() => {
 function makeCtx({ onFollowup, onResume } = {}) {
   const log = {
     creates: [], resumes: [], appends: [], followups: [], routes: [],
-    flushes: 0, disposes: 0, cancels: [], questions: [],
+    flushes: 0, disposes: 0, cancels: [], questions: [], modelSelects: [],
   };
   const askHandlers = new Map();
+  const builtAgents = new Map();
 
-  const buildAgent = (options, header = null, events = []) => {
+  const buildAgent = (options, header = null, events = [], persistedModel = null) => {
     const record = {
       sessionId: options.sessionId,
       cwd: options.meta?.cwd ?? header?.cwd ?? null,
@@ -71,6 +72,14 @@ function makeCtx({ onFollowup, onResume } = {}) {
       route: null,
     };
     const listeners = {};
+    // The active model selection, as the runtime's `agent.model.current()` sees
+    // it. It starts from a persisted selection when the resumed log carries one
+    // (which may differ from the requested agentOptions), else from the
+    // `agentOptions` handed to create(). A resumed log may carry a DIFFERENT
+    // selection, and the hub must switch it with `agent.model.select()` before
+    // the next followup().
+    const initialModel = persistedModel ?? options.agentOptions;
+    let activeModel = initialModel === undefined ? undefined : { ...initialModel };
     const session = {
       header: header ?? { cwd: record.cwd },
       events,
@@ -89,18 +98,25 @@ function makeCtx({ onFollowup, onResume } = {}) {
     /**
      * What the model would actually be called with for this turn.
      *
-     * The real runtime asks the two model-selection hooks (prompt assembly then
-     * agent/request); a switch that only mutated a create-time snapshot would
-     * never reach the model, so the fake resolves them the same way.
+     * `dsh-agent-loop` 0.2.2+ fixes the request from `agent.model.current()`
+     * during step preparation, before `agent/request` hooks run, and rejects a
+     * hook that changes provider/model/reasoningEffort. So the request starts
+     * from the ACTIVE selection (`agent.model.current()`), and the hub's
+     * `system-prompt/assemble` hook must still populate the prompt variables.
+     * An `agent/request` hook (legacy model selection) would be a contract
+     * violation and fails the pre-step invariant.
      */
     const resolveRoute = async () => {
       let assembled = { variables: {} };
       for (const fn of listeners['system-prompt/assemble'] ?? []) {
         assembled = await fn({ variables: {} }, undefined, async () => assembled);
       }
-      let request = {};
+      const fixed = agent.model.current();
+      let request = fixed === undefined
+        ? {}
+        : { provider: fixed.provider, model: fixed.model, reasoningEffort: fixed.reasoningEffort };
       for (const fn of listeners['agent/request'] ?? []) {
-        request = await fn({}, async () => ({}));
+        request = await fn({}, async () => ({ ...request }));
       }
       return {
         assembled,
@@ -112,6 +128,13 @@ function makeCtx({ onFollowup, onResume } = {}) {
     const agent = {
       session,
       id: options.sessionId,
+      model: {
+        current() { return activeModel === undefined ? undefined : { ...activeModel }; },
+        select(sel) {
+          log.modelSelects.push({ sessionId: options.sessionId, ...sel });
+          activeModel = { ...sel };
+        },
+      },
       async whenIdle() { await record.pending; },
       followup(message) {
         record.followups += 1;
@@ -134,6 +157,7 @@ function makeCtx({ onFollowup, onResume } = {}) {
         log.cancels.push(cause);
       },
     };
+    builtAgents.set(options.sessionId, { record, agent, listeners, session });
     return { record, agent, listeners, session };
   };
 
@@ -169,7 +193,7 @@ function makeCtx({ onFollowup, onResume } = {}) {
       }),
     },
   };
-  return { ctx, log };
+  return { ctx, log, agents: builtAgents };
 }
 
 /** A registry whose reaper timer is off, so `reapIdleSessions(now)` drives it. */
@@ -338,6 +362,21 @@ test('tier and effort switch between turns through the shared selection', async 
     provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'max',
   });
   assert.equal(fake.log.creates[0].agentOptions.model, 'flash-model');
+  // The prompt-side hook is still installed and fills the prompt variables;
+  // there is NO agent/request hook any more. Selection is synced through
+  // agent.model.select() (the initial agentOptions already match turn 1, so no
+  // redundant select call is made yet).
+  const built = fake.agents.get(sessionId);
+  assert.equal((built.listeners['agent/request'] ?? []).length, 0,
+    'installModelSelection must not register an agent/request hook');
+  assert.ok((built.listeners['system-prompt/assemble'] ?? []).length > 0,
+    'system-prompt/assemble must still be registered');
+  assert.equal(fake.log.routes[0].assembled.variables.provider, 'deepseek-official');
+  assert.equal(fake.log.routes[0].assembled.variables.model, 'flash-model');
+  assert.deepEqual(built.agent.model.current(), {
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'max',
+  });
+  assert.equal(fake.log.modelSelects.length, 0, 'turn 1 already matches its agentOptions');
 
   const turn2 = await registry.spawn({ task: 'b', sessionId, tier: 'pro', effort: 'high' });
   await turn2.promise;
@@ -355,6 +394,16 @@ test('tier and effort switch between turns through the shared selection', async 
     provider: 'deepseek-official', model: 'pro-model', reasoningEffort: 'high',
   });
   assert.equal(fake.log.creates.length, 1, 'switching tier must not rebuild the agent');
+  assert.equal(fake.log.routes[1].assembled.variables.model, 'pro-model',
+    'the shared selection reaches the prompt variables on the reused runtime');
+  assert.deepEqual(built.agent.model.current(), {
+    provider: 'deepseek-official', model: 'pro-model', reasoningEffort: 'high',
+  }, 'the switched selection is synced into the active model via agent.model.select()');
+  assert.deepEqual(fake.log.modelSelects.map((s) => routeOf(s)), [
+    { provider: 'deepseek-official', model: 'pro-model', reasoningEffort: 'high' },
+  ]);
+  assert.equal(fake.log.creates[0].followups, 2);
+  assert.equal((fake.agents.get(sessionId).listeners['agent/request'] ?? []).length, 0);
 
   const turn3 = await registry.spawn({ task: 'c', sessionId, tier: 'flash', effort: 'off' });
   await turn3.promise;
@@ -365,6 +414,12 @@ test('tier and effort switch between turns through the shared selection', async 
     provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'off',
   });
   assert.equal(fake.log.creates.length, 1);
+  assert.equal(fake.log.routes[2].assembled.variables.model, 'flash-model');
+  assert.deepEqual(built.agent.model.current(), {
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'off',
+  });
+  assert.equal(fake.log.modelSelects.length, 2, 'each mismatching switch calls agent.model.select() once');
+  assert.equal((fake.agents.get(sessionId).listeners['agent/request'] ?? []).length, 0);
 });
 
 test('newer dsh-agent step-preparation invariant: cross-turn and post-resume switches call agent.model.select() before followup', async () => {
@@ -407,9 +462,16 @@ test('newer dsh-agent step-preparation invariant: cross-turn and post-resume swi
           for (const fn of listeners['system-prompt/assemble'] ?? []) {
             assembled = await fn({ variables: {} }, undefined, async () => assembled);
           }
-          let req = {};
+          // Step preparation fixes the request from `agent.model.current()`
+          // (dsh-agent-loop 0.2.2+); a hook may only respond to it, not change
+          // provider/model/reasoningEffort.
+          let req = {
+            provider: fixed.provider,
+            model: fixed.model,
+            reasoningEffort: fixed.reasoningEffort,
+          };
           for (const fn of listeners['agent/request'] ?? []) {
-            req = await fn({}, async () => ({}));
+            req = await fn({}, async () => ({ ...req }));
           }
           if (req.provider !== fixed.provider || req.model !== fixed.model || req.reasoningEffort !== fixed.reasoningEffort) {
             const err = new Error(
@@ -435,6 +497,11 @@ test('newer dsh-agent step-preparation invariant: cross-turn and post-resume swi
 
   let created = null;
   let resumed = null;
+  const strictCreate = (opts, persistedModel = null) => makeStrictAgent({
+    sessionId: opts.sessionId ?? opts.resumeSessionId,
+    options: opts.agentOptions,
+    persistedModel,
+  });
   const ctx = {
     logger: { warn() {}, info() {} },
     get(name) {
@@ -444,7 +511,7 @@ test('newer dsh-agent step-preparation invariant: cross-turn and post-resume swi
     sessions: { async flush() {} },
     agents: {
       async create(opts) {
-        created = makeStrictAgent({ sessionId: opts.sessionId, options: opts.agentOptions });
+        created = strictCreate(opts);
         await opts.setup({
           agent: created.agent,
           on(name, fn) { (created.listeners[name] ??= []).push(fn); },
@@ -453,11 +520,7 @@ test('newer dsh-agent step-preparation invariant: cross-turn and post-resume swi
       },
       async resume(opts) {
         // Simulate a persisted JSONL log whose lastUsed selection was `pro-model`.
-        resumed = makeStrictAgent({
-          sessionId: opts.resumeSessionId,
-          options: opts.agentOptions,
-          persistedModel: { provider: 'deepseek-official', model: 'pro-model', reasoningEffort: 'high' },
-        });
+        resumed = strictCreate(opts, { provider: 'deepseek-official', model: 'pro-model', reasoningEffort: 'high' });
         await opts.setup({
           agent: resumed.agent,
           on(name, fn) { (resumed.listeners[name] ??= []).push(fn); },
@@ -479,6 +542,9 @@ test('newer dsh-agent step-preparation invariant: cross-turn and post-resume swi
   assert.equal(t1.status, 'done');
   assert.equal(t1.result, 'deepseek-official/pro-model/high');
   assert.equal(modelSelectCalls.length, 0);
+  assert.deepEqual(created.agent.model.current(), {
+    provider: 'deepseek-official', model: 'pro-model', reasoningEffort: 'high',
+  });
 
   // Turn 2: switch pro -> flash (the exact failing scenario on newer DSH Desktop).
   const t2 = await registry.spawn({ task: 'turn2', sessionId: t1.sessionId, tier: 'flash', effort: 'high' });
@@ -489,6 +555,9 @@ test('newer dsh-agent step-preparation invariant: cross-turn and post-resume swi
   assert.deepEqual(modelSelectCalls[0], {
     sessionId: t1.sessionId, provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
   });
+  assert.deepEqual(created.agent.model.current(), {
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
+  });
 
   // Turn 3: effort-only change (high -> off) must also sync model.select().
   const t3 = await registry.spawn({ task: 'turn3', sessionId: t1.sessionId, tier: 'flash', effort: 'off' });
@@ -496,6 +565,9 @@ test('newer dsh-agent step-preparation invariant: cross-turn and post-resume swi
   assert.equal(t3.status, 'done', `expected turn3 done, got ${t3.status}: ${t3.error}`);
   assert.equal(t3.result, 'deepseek-official/flash-model/off');
   assert.equal(modelSelectCalls.length, 2);
+  assert.deepEqual(created.agent.model.current(), {
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'off',
+  });
 
   // Turn 4: simulate Hub restart by clearing in-memory session pool and resuming with tier='flash',
   // while persisted session still records `pro-model`. `model.select()` must update it before followup.
@@ -508,6 +580,20 @@ test('newer dsh-agent step-preparation invariant: cross-turn and post-resume swi
   assert.deepEqual(modelSelectCalls[2], {
     sessionId: t1.sessionId, provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'max',
   });
+  assert.deepEqual(resumed.agent.model.current(), {
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'max',
+  }, 'the resumed runtime syncs its persisted selection to the requested tier/effort');
+
+  // Neither the created nor the resumed runtime may carry an agent/request
+  // hook: model selection now travels through agent.model.select() alone.
+  assert.equal((created.listeners['agent/request'] ?? []).length, 0,
+    'the created persistent runtime must not register agent/request');
+  assert.equal((resumed.listeners['agent/request'] ?? []).length, 0,
+    'the resumed persistent runtime must not register agent/request');
+  assert.ok((created.listeners['system-prompt/assemble'] ?? []).length > 0,
+    'the created runtime still registers system-prompt/assemble');
+  assert.ok((resumed.listeners['system-prompt/assemble'] ?? []).length > 0,
+    'the resumed runtime still registers system-prompt/assemble');
 });
 
 test('permission switches between turns by appending a new sandbox/mode before the followup', async () => {
@@ -797,6 +883,7 @@ test('an unknown session id resumes the persisted log once and validates its hea
           { type: 'turn/end', data: { reason: { kind: 'completed' } } },
           { type: 'turn/end', data: { reason: { kind: 'completed' } } },
         ],
+        { provider: 'deepseek-official', model: 'pro-model', reasoningEffort: 'high' },
       );
       // The resumed agent answers the turn through the SAME followup path the
       // real loop uses; only then do the record listeners see it.
@@ -836,6 +923,80 @@ test('an unknown session id resumes the persisted log once and validates its hea
   await turn2.promise;
   assert.equal(fake.log.resumes.length, 1, 'recovery happens once per session');
   assert.equal(turn2.turnIndex, 4);
+
+  // The resumed runtime has no legacy agent/request hook: the persisted log's
+  // model selection is synced through agent.model.select(), and the prompt
+  // variables still come from system-prompt/assemble.
+  const resumedBuilt = fake.agents.get('session-lost-1');
+  assert.equal((resumedBuilt.listeners['agent/request'] ?? []).length, 0,
+    'a resumed persistent runtime must not register agent/request');
+  assert.ok((resumedBuilt.listeners['system-prompt/assemble'] ?? []).length > 0,
+    'a resumed persistent runtime must still register system-prompt/assemble');
+  assert.deepEqual(resumedBuilt.agent.model.current(), {
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
+  }, 'the resumed runtime syncs its persisted selection to the requested tier/effort');
+  assert.deepEqual(fake.log.modelSelects.filter((s) => s.sessionId === 'session-lost-1'), [{
+    sessionId: 'session-lost-1', provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
+  }], 'the first resumed turn calls agent.model.select() once to adopt the requested selection');
+  assert.deepEqual(fake.agents.get('session-lost-1').agent.model.current(), {
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
+  });
+  assert.deepEqual(fake.log.routes, [], 'this test overrides followup(), so no route was recorded');
+});
+
+test('a resumed persisted session differs from the requested tier/effort: no agent/request, agent.model.select() syncs it', async () => {
+  // The persisted log's last selection was pro-model/high; the caller resumes
+  // with a different tier/effort (flash/off). On dsh-agent-loop 0.2.2+ the
+  // request is fixed from agent.model.current() in step preparation, so the hub
+  // must sync it through agent.model.select() BEFORE followup() — an
+  // agent/request hook rewriting provider/model/reasoningEffort would trip the
+  // pre-step invariant.
+  const fake = makeCtx({
+    onResume({ options, buildAgent, setupCtx }) {
+      const built = buildAgent(
+        { sessionId: options.resumeSessionId, meta: { cwd: ISOLATED_HOME }, agentOptions: options.agentOptions },
+        { cwd: ISOLATED_HOME, agentPreset: 'flash-preset' },
+        [
+          { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+          { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+        ],
+        { provider: 'deepseek-official', model: 'pro-model', reasoningEffort: 'high' },
+      );
+      return options.setup(setupCtx(built)).then(() => {
+        fake.log.creates.push(built.record);
+        return { agent: built.agent, async dispose() { built.record.disposed += 1; fake.log.disposes += 1; } };
+      });
+    },
+  });
+  const registry = makeRegistry(fake);
+
+  const rec = await registry.recoverPersistentSessionOnce('session-lost-sync', {
+    cwd: ISOLATED_HOME, tier: 'flash', effort: 'off',
+  });
+  assert.equal(rec.tier, 'flash');
+  assert.equal(rec.model, 'flash-model');
+  assert.equal(rec.provider, 'deepseek-official');
+  const resumedBuilt = fake.agents.get('session-lost-sync');
+  assert.equal((resumedBuilt.listeners['agent/request'] ?? []).length, 0);
+  assert.ok((resumedBuilt.listeners['system-prompt/assemble'] ?? []).length > 0);
+  // The recovered runtime was created with the requested options and no turn
+  // has run yet.
+  assert.deepEqual(fake.log.modelSelects, [], 'recovery itself does not run a turn or call select()');
+  assert.equal(fake.log.followups.length, 0);
+
+  const turn = await registry.spawnPersistentTurn({
+    task: 'first turn after recovery', sessionId: 'session-lost-sync', tier: 'flash', effort: 'off',
+  });
+  await turn.promise;
+  assert.equal(turn.status, 'done', `expected done, got ${turn.status}: ${turn.error}`);
+  assert.deepEqual(fake.log.modelSelects, [{
+    sessionId: 'session-lost-sync', provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'off',
+  }], 'the turn syncs the requested selection through agent.model.select()');
+  assert.deepEqual(routeOf(fake.log.routes[0]), {
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'off',
+  });
+  assert.equal(fake.log.routes[0].assembled.variables.model, 'flash-model');
+  assert.equal((fake.agents.get('session-lost-sync').listeners['agent/request'] ?? []).length, 0);
 });
 
 test('a resume after a Hub restart accepts an explicit preset: "default" too', async () => {
@@ -1190,7 +1351,7 @@ test('spawnPersistentSession and startPersistentTurn support custom_tiers and fa
   assert.equal(turn1.model, 'qwen3:32b');
   assert.equal(turn1.preset, 'coder-preset');
   assert.deepEqual(routeOf(fake.log.routes[0]), {
-    provider: 'ollama', model: 'qwen3:32b', reasoningEffort: 'max',
+    provider: 'ollama', model: 'qwen3:32b', reasoningEffort: 'high',
   });
 
   // Continuing on an unknown explicit tier fails with 400 INVALID_TIER without mutating the record.

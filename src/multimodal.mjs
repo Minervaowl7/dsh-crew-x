@@ -700,9 +700,9 @@ async function describeViaCli(provider, model, custom, imagePath, question) {
  */
 export async function describeFileWithProvenance(getConfig, imagePath, question) {
   const config = getConfig();
-  const configured = config.vision_provider ?? 'claude-code';
+  const configured = config.vision_provider ?? 'off';
   if (configured === 'off') throw new Error('vision bridge is disabled');
-  const model = config.vision_model ?? 'haiku';
+  const model = config.vision_model ?? '';
   const stat = statSync(imagePath);
 
   const isNativeId = NATIVE_VISION_PROVIDER_IDS.has(configured);
@@ -787,7 +787,7 @@ export function createMultimodalTools(getConfig) {
     },
     async execute(args) {
       const config = getConfig();
-      const provider = config.vision_provider ?? 'claude-code';
+      const provider = config.vision_provider ?? 'off';
       if (provider === 'off') throw new Error(tr('视觉桥已关闭（设置 → DSH Crew → 视觉 provider）', 'the vision bridge is disabled (Settings → DSH Crew → Vision provider)'));
       const imagePath = String(args.image_path ?? '');
       if (!isAbsolute(imagePath) || !existsSync(imagePath)) throw new Error(`image_path must be an existing absolute path, got: ${imagePath}`);
@@ -822,7 +822,7 @@ export function createMultimodalTools(getConfig) {
     },
     async execute(args) {
       const config = getConfig();
-      const provider = args.provider ?? config.imagegen_provider ?? 'codex';
+      const provider = args.provider ?? config.imagegen_provider ?? 'off';
       if (provider === 'off') throw new Error(tr('生图已关闭（设置 → DSH Crew → 生图 provider）', 'image generation is disabled (Settings → DSH Crew → Image-gen provider)'));
       const outputPath = String(args.output_path ?? '');
       if (!isAbsolute(outputPath)) throw new Error(`output_path must be absolute, got: ${outputPath}`);

@@ -5,11 +5,11 @@
 // copies the repo without installing anything, and a bundled file needs no
 // install step).
 //
-// Every @deepseek-ai/* package stays external. The standalone dispatch path
-// loads @deepseek-ai/dsh-sdk-client lazily (dynamic import inside
-// startJob), and hub mode never touches it. Inlining the DSH stack here
-// would re-couple the MCP server to the SDK version and bloat the bundle
-// (the previous build carried a 580 KB closure for a lazy optional path).
+// Every @deepseek-ai/* package stays external (v0.6.0 retired the standalone
+// DSH runtime, so nothing in the MCP server loads @deepseek-ai/* at runtime
+// any more; the external guard remains as defense-in-depth). Inlining the DSH
+// stack here would re-couple the MCP server to the SDK version and bloat the
+// bundle.
 //
 // Equivalent esbuild CLI (what `npm run build:mcp` asks for):
 //   esbuild src/server.mjs --bundle --platform=node --format=esm --packages=bundle --external:@deepseek-ai/* --target=node18 --outfile=lib/server.mjs
@@ -32,8 +32,8 @@ await build({
   platform: 'node',
   format: 'esm',
   packages: 'bundle',
-  // @deepseek-ai/* resolves at runtime only when standalone dispatch is
-  // actually used (jobs.mjs startJob); external takes precedence over
+  // @deepseek-ai/* stays external as defense-in-depth (v0.6.0 retired the
+  // only runtime consumer, jobs.mjs startJob); external takes precedence over
   // packages:bundle for these specifiers.
   external: ['@deepseek-ai/*'],
   target: 'node18',

@@ -67,6 +67,20 @@ export function installVisionRoute(ctx, getConfig) {
       const base = await llm.resolveModelInfo(DELEGATE, model, signal);
       return { ...base, provider: p, name: `${base.name} ◉`, inputModalities: ['text', 'image'] };
     },
+    // `dsh-llm@0.3.0-rc.3`'s LlmRuntime calls these unconditionally on every
+    // adapter (no `?.`), so a plain duck-typed adapter has to provide them.
+    async prepareCall(provider, model, signal) {
+      return {
+        model: await this.resolveModel(provider, model, signal),
+        stream: (options) => this.stream(options),
+      };
+    },
+    imageRequestPricing(_provider, _model) {
+      return undefined;
+    },
+    imageRequestTarget(_provider, _model, _image) {
+      return undefined;
+    },
     async *stream(options) {
       // Safety net: any image block that survived pre-step would make the
       // DeepSeek serializer throw — strip defensively.

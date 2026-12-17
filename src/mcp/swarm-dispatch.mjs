@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { hub } from '../hub-client.mjs';
-import { startJob, waitJob, getJob, jobView } from '../jobs.mjs';
+import { waitJob, getJob, jobView } from '../jobs.mjs';
 import { startCliJob } from '../cli-workers.mjs';
 import { resolveProfile } from '../worker-profiles.mjs';
 import { readInheritedOrigin, extendOrigin, DEFAULT_ORIGIN_DEPTH_LIMIT } from '../origin-guard.mjs';
@@ -59,7 +59,7 @@ export const INHERITED_ORIGIN = readInheritedOrigin(process.env);
 export const PERSISTENT_SESSIONS_DISABLED = 'persistent sessions are disabled: turn them on with dsh_worker_config({ persistent_sessions: true }) (or the DSH settings panel) and retry. Persistent sessions require the DSH hub.';
 export const INVALID_PERSISTENT_ARGS = 'invalid persistent arguments: pass EITHER persistent: true for the first turn (which creates the session) OR a non-empty session_id for later turns, never both, and never an empty session_id — an empty id is a resumption request with nothing to resume, so it is refused instead of quietly running a cold one-shot task.';
 export const PERSISTENT_CLI_UNSUPPORTED = 'persistent sessions are not supported for external CLI workers (worker=...): those run a one-shot CLI process with no DSH session to reuse. Omit worker= or leave persistent/session_id unset.';
-export const PERSISTENT_STANDALONE_UNSUPPORTED = 'persistent sessions need the DSH hub, which is not reachable (this dispatch would fall back to standalone). Start DSH, set mode: "hub" via dsh_worker_config, or use a one-shot dispatch.';
+export const PERSISTENT_STANDALONE_UNSUPPORTED = 'persistent sessions need the DSH hub, which is not reachable. Start DSH Desktop / a DSH Web Hub (or enable hub_auto_start: true with hub_target: "auto" or "web" via dsh_worker_config), or use a one-shot dispatch.';
 // Async fan-out cannot host a reusable session. Presence, not truthiness, is
 // checked so persistent:false / session_id:"" can never be silently discarded.
 export const PERSISTENT_ASYNC_UNSUPPORTED = 'persistent sessions are not supported with wait:false: async fan-out always runs one-shot tasks, so a requested session would be unusable. Omit persistent/session_id, or use dsh_swarm_worker with wait:true and persistent:true for a reusable session.';
@@ -363,10 +363,25 @@ export function createSwarmDispatcher({
     let dispatchMode = 'cli';
     if (needsDshMode) {
       activeHub = await hubRouter.resolveDispatchHub(sessionId, sessionPinned);
-      dispatchMode = activeHub ? 'hub' : 'standalone';
-    }
-    if (persistentMode && dispatchMode !== 'hub') {
-      return codedRefusal(PERSISTENT_STANDALONE_UNSUPPORTED, 'PERSISTENT_STANDALONE_UNSUPPORTED');
+      if (!activeHub) {
+        // v0.6.0: standalone DSH execution is retired. Fail closed with
+        // structured guidance instead of silently falling back to a local
+        // runtime. External CLI workers (worker: "agy" | "grok") take the
+        // cli path above and never reach here.
+        if (persistentMode) {
+          return codedRefusal(PERSISTENT_STANDALONE_UNSUPPORTED, 'PERSISTENT_STANDALONE_UNSUPPORTED');
+        }
+        const guidanceMsg = 'DSH worker dispatch needs a Hub, but no DSH hub is reachable. Start DSH Desktop or a DSH Web Hub and retry; OR enable hub_auto_start: true (with hub_target: "auto" or "web") via dsh_worker_config so the next dispatch may auto-start a Managed Web Hub; OR dispatch a CLI worker with worker: "agy" or "grok", which needs no Hub.';
+        return {
+          ...codedRefusal(guidanceMsg, 'HUB_UNAVAILABLE', {
+            mode: sessionConfig.mode,
+            hub_target: sessionConfig.hub_target,
+            hub_auto_start: sessionConfig.hub_auto_start,
+          }),
+          isError: true,
+        };
+      }
+      dispatchMode = 'hub';
     }
 
     let targetClient = activeHub ? hub.forBase(activeHub.url) : null;
@@ -494,11 +509,11 @@ export function createSwarmDispatcher({
     };
 
     const startLocalJob = async (item) => {
-      const { perm } = item;
+      if (!item.worker) {
+        throw new Error('no local DSH worker runtime is available: DSH model routes dispatch only to a Hub (start DSH Desktop / a DSH Web Hub, or enable hub_auto_start), or use worker: "agy" / "grok"');
+      }
       releaseItemLock(item);
-      return item.worker
-        ? startCliJob({ worker: item.worker, task: item.taskWithContract, cwd: item.workDir, timeoutMs: item.timeout * 1000, source: ORCHESTRATOR, effort: item.effort, origin: item.origin, allowConcurrentCwd: item.allowConcurrent })
-        : startJob({ task: item.taskWithContract, tier: item.tier, effort: item.effort, cwd: item.workDir, timeoutMs: item.timeout * 1000, source: ORCHESTRATOR, origin: item.origin, allowConcurrentCwd: item.allowConcurrent, permission: perm.permission, maxPermission: perm.childMaxPermission, preset: item.effectivePreset, ...item.binding });
+      return startCliJob({ worker: item.worker, task: item.taskWithContract, cwd: item.workDir, timeoutMs: item.timeout * 1000, source: ORCHESTRATOR, effort: item.effort, origin: item.origin, allowConcurrentCwd: item.allowConcurrent });
     };
 
     const runOnce = async (item) => {
