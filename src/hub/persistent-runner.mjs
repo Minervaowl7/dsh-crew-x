@@ -162,7 +162,18 @@ export async function runPersistentAttempt(registry, rec, job, {
     } else {
       job.handle = handle;
     }
-    if (job.settled || job._aborting || job.status === 'needs_input' || job.status === 'cancelled') return { aclFailed: false };
+    // The runtime can have been closed/cancelled WHILE create()/resume() was
+    // awaiting. Nothing else will dispose THIS handle (close saw no handle
+    // when it ran), so release it here instead of leaking the process.
+    if (
+      rec.status === 'closed' || !registry.stillOwnsTurn(rec, job) || job.settled || job._aborting
+      || job.status === 'needs_input' || job.status === 'cancelled'
+    ) {
+      if (rec.handle === handle) rec.handle = null;
+      job.handle = null;
+      await registry.disposeJobHandle(job, handle);
+      return { aclFailed: false };
+    }
     try {
       const wsRegistry = registry.ctx.get('workspaceRegistry');
       if (wsRegistry !== undefined) {
@@ -193,6 +204,7 @@ export async function runPersistentAttempt(registry, rec, job, {
       }
     }
     await handle.agent.session.append('sandbox/mode', { mode: perm.effective_sandbox_mode });
+    if (rec.status === 'closed') return { aclFailed: false };
     job.permission = perm.permission;
     job.effective_sandbox_mode = perm.effective_sandbox_mode;
     handle.agent.followup(userMessage(task));
@@ -534,7 +546,7 @@ export async function spawnPersistentSession(registry, spec = {}) {
     return await registry.startPersistentTurn(rec, { ...spec, tier, effort, provider, model, permission: perm.permission });
   } catch (err) {
     if (rec.activeJob === null) registry.persistentSessions.delete(sessionId);
-    rec.status = 'idle';
+    if (rec.status === 'running' && rec.activeJob === null) rec.status = 'idle';
     throw err;
   }
 }
@@ -571,20 +583,37 @@ export async function spawnPersistentTurn(registry, spec = {}) {
   if (rec.status === 'running') {
     throw new HubRequestError('session is busy', { status: 409, code: 'SESSION_BUSY' });
   }
-  if (spec.cwd !== undefined && !isAbsoluteCwd(spec.cwd)) {
-    throw new HubRequestError('cwd must be an absolute path', { status: 400, code: 'INVALID_CWD' });
+  if (rec.status === 'closed') {
+    throw new HubRequestError('session is closed', { status: 409, code: 'SESSION_CLOSED' });
   }
-  validateSessionTurnBinding({
-    expectedCwd: rec.cwd,
-    actualCwd: spec.cwd,
-    expectedPreset: rec.preset,
-    explicitPreset: await registry.canonicalPresetId(spec.preset),
-  });
+  // A settled turn leaves its job in `activeJob`; this record is admitted as
+  // idle, so that pointer is stale. Drop it with the lock so the `activeJob ===
+  // null` rollback test below means "no job has taken this claim over yet".
+  if (rec.activeJob !== null && rec.activeJob !== undefined) rec.activeJob = null;
+  // Take the busy lock SYNCHRONOUSLY, before the first await: a second turn
+  // arriving while the preset service resolves must see `running`, not queue
+  // up and start a concurrent turn on the same runtime.
   rec.status = 'running';
   try {
+    if (spec.cwd !== undefined && !isAbsoluteCwd(spec.cwd)) {
+      throw new HubRequestError('cwd must be an absolute path', { status: 400, code: 'INVALID_CWD' });
+    }
+    const explicitPreset = await registry.canonicalPresetId(spec.preset);
+    if (rec.status === 'closed' || registry.closedSessions.has(sessionId)) {
+      throw new HubRequestError('session is closed', { status: 409, code: 'SESSION_CLOSED' });
+    }
+    validateSessionTurnBinding({
+      expectedCwd: rec.cwd,
+      actualCwd: spec.cwd,
+      expectedPreset: rec.preset,
+      explicitPreset,
+    });
     return await registry.startPersistentTurn(rec, spec);
   } catch (err) {
-    rec.status = 'idle';
+    // Only release OUR lock. A concurrent closePersistentSession sets the
+    // record to 'closed' while we were awaiting; rolling that back to 'idle'
+    // would let the dead session be revived/admitted.
+    if (rec.status === 'running' && rec.activeJob === null) rec.status = 'idle';
     throw err;
   }
 }

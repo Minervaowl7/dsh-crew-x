@@ -86,10 +86,10 @@ export function resolvePersistedSessionPreset(session) {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (event?.type !== 'agent-preset/selected') continue;
-    const id = presetIdOfSelection(event.data);
     // This IS the newest recorded selection, so stop here even when its payload
-    // has no usable id — an older selection is not the answer either.
-    if (id !== null) return id;
+    // is empty or has no usable id: an empty selection clears the preset and
+    // neither an older selection nor the header is the answer any more.
+    return presetIdOfSelection(event.data);
   }
   return nonBlankString(session?.header?.agentPreset);
 }
