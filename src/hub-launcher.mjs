@@ -16,10 +16,11 @@
 // Realm discipline: node:* builtins and sibling relative modules only. Nothing
 // here may import @deepseek-ai/* or any third-party package.
 
-import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync, truncateSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, truncateSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
+import { resolveDshHome } from './plugin-env.mjs';
 import { prepareSpawnSpec } from './win-spawn.mjs';
 import {
   DEFAULT_HUB_BOOT_LOCK_FILE,
@@ -46,8 +47,24 @@ const MAX_LOG_BYTES = 256 * 1024;
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
+ * Scrub secrets from log tail text before it is returned or embedded in an
+ * error. Only the secret value is replaced; parameter and header names stay
+ * readable for diagnostics.
+ *
+ * @param {unknown} text
+ * @returns {string}
+ */
+export function redactLogText(text) {
+  if (typeof text !== 'string' || text === '') return '';
+  return text
+    .replace(/([?&](?:token|access_token|api_key|key|secret|auth)=)[^\s"'<>`&]+/gi, '$1<redacted>')
+    .replace(/(\bAuthorization\s*:\s*Bearer\s+)[^\s"'<>`]+/gi, '$1<redacted>');
+}
+
+/**
  * Read the last `maxBytes` of `logFile` as UTF-8, for boot-failure diagnostics.
  * Missing, empty, or unreadable files (and a non-positive `maxBytes`) yield ''.
+ * Any secret in the returned tail is redacted.
  *
  * @param {string} [logFile]
  * @param {number} [maxBytes]
@@ -67,7 +84,7 @@ export function readLogTail(logFile = DEFAULT_MANAGED_HUB_LOG_FILE, maxBytes = 2
       const buffer = Buffer.alloc(readLen);
       const bytesRead = readSync(fd, buffer, 0, readLen, start);
       if (!bytesRead) return '';
-      return buffer.subarray(0, bytesRead).toString('utf8');
+      return redactLogText(buffer.subarray(0, bytesRead).toString('utf8'));
     } finally {
       try { closeSync(fd); } catch {}
     }
@@ -136,6 +153,115 @@ async function defaultPingUrl(url) {
   }
 }
 
+/**
+ * Default status probe for the dynamic early-stop check: GET the ping endpoint
+ * on a normalized loopback origin and return the HTTP status. Never throws;
+ * network, normalization, or timeout failures return `null`.
+ */
+async function defaultProbePingStatus(origin, timeoutMs = 2000) {
+  try {
+    // Same normalization as defaultPingUrl: never carry `?token=...` into the
+    // request path.
+    const base = normalizeLoopbackHubUrl(origin);
+    if (!base) return null;
+    const res = await fetch(`${base}${PING_PATH}`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return res.status;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Terminate a spawned child that was never handed off, so a failed boot does
+ * not leak an orphaned hub process. Never signals our own process.
+ */
+function defaultTerminateChild(child) {
+  const pid = child?.pid;
+  if (pid === process.pid) return;
+  if (!Number.isInteger(pid) || pid <= 0) {
+    try { child?.kill?.(); } catch {}
+    return;
+  }
+  if (process.platform === 'win32') {
+    let res = null;
+    try {
+      res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    } catch {
+      res = null;
+    }
+    if (!res || res.error || res.status !== 0) {
+      try { child?.kill?.(); } catch {}
+    }
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGTERM');
+  } catch {
+    try { child?.kill?.('SIGTERM'); } catch {}
+  }
+}
+
+/**
+ * True for JSON-style plain objects (non-null, object, not an array).
+ * @param {any} value
+ * @returns {value is Record<string, any>}
+ */
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** True when a profile package.json declares `dsh-crew-x` anywhere we honor. */
+function profileIncludesCrewBundle(pkg) {
+  for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+    const deps = pkg[field];
+    if (isPlainObject(deps) && Object.prototype.hasOwnProperty.call(deps, 'dsh-crew-x')) return true;
+  }
+  for (const field of ['bundleDependencies', 'bundledDependencies']) {
+    const bundled = pkg[field];
+    if (Array.isArray(bundled) && bundled.includes('dsh-crew-x')) return true;
+    if (isPlainObject(bundled) && Object.prototype.hasOwnProperty.call(bundled, 'dsh-crew-x')) return true;
+  }
+  const dsh = pkg.dsh;
+  const bundles = isPlainObject(dsh) && isPlainObject(dsh.profile) ? dsh.profile.bundles : undefined;
+  if (bundles === undefined || bundles === null) return false;
+  if (typeof bundles === 'string') {
+    return bundles === 'dsh-crew-x' || bundles.startsWith('dsh-crew-x@');
+  }
+  if (Array.isArray(bundles)) {
+    return bundles.some((item) => {
+      if (typeof item === 'string') return item === 'dsh-crew-x' || item.startsWith('dsh-crew-x@');
+      if (isPlainObject(item)) {
+        return item.name === 'dsh-crew-x'
+          || item.id === 'dsh-crew-x'
+          || item.spec === 'dsh-crew-x'
+          || item.package === 'dsh-crew-x';
+      }
+      return false;
+    });
+  }
+  if (isPlainObject(bundles)) return Object.prototype.hasOwnProperty.call(bundles, 'dsh-crew-x');
+  // Unrecognized non-null `dsh.profile.bundles` shape: avoid false-positive static
+  // rejection and let the dynamic boot path decide.
+  return true;
+}
+
+/**
+ * Read a profile package.json as a plain object. Missing, unreadable, invalid
+ * JSON, or non-plain-object files yield `null` (the caller then lets the
+ * dynamic boot path decide instead of failing statically).
+ */
+function readProfilePackage(pkgPath) {
+  try {
+    const parsed = JSON.parse(readFileSync(pkgPath, 'utf8'));
+    return isPlainObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Append the managed-hub log tail to a failure message (no trailing newline). */
 function withLogTail(message, logFile) {
   const tail = readLogTail(logFile);
@@ -189,11 +315,14 @@ function entryMatchesBoot(entry, child, exitInfo) {
  * @param {number} [options.bootTimeoutSec]       Overall boot deadline
  * @param {number} [options.idleShutdownSec]      Idle self-shutdown hint for the child
  * @param {string} [options.dshBin]               dsh executable name/path
- * @param {object} [options.env]                  Base environment for the child
+ * @param {Record<string, string | undefined>} [options.env]                  Base environment for the child
  * @param {string} [options.discoveryFile]        Managed discovery record path
  * @param {string} [options.lockFile]             Cross-process boot lock path
  * @param {string} [options.logFile]              Child stdio log path
  * @param {(url: string) => Promise<object|null>} [options.pingUrl]
+ * @param {(origin: string) => Promise<number | { status?: number } | null>} [options.probePingStatus]
+ * @param {(child: any) => (void | Promise<void>)} [options.terminateChild]
+ * @param {string} [options.dshHome]
  * @param {Function} [options.spawnImpl]
  * @param {() => number} [options.now]
  * @param {(ms: number) => Promise<void>} [options.sleep]
@@ -210,12 +339,19 @@ export function ensureManagedWebHub(options = {}) {
     lockFile = DEFAULT_HUB_BOOT_LOCK_FILE,
     logFile = DEFAULT_MANAGED_HUB_LOG_FILE,
     pingUrl,
+    probePingStatus,
+    terminateChild,
+    dshHome,
     spawnImpl = spawn,
     now = Date.now,
     sleep,
   } = options;
 
   const effectivePing = typeof pingUrl === 'function' ? pingUrl : defaultPingUrl;
+  const effectiveTerminateChild = typeof terminateChild === 'function' ? terminateChild : defaultTerminateChild;
+  const effectiveDshHome = typeof dshHome === 'string' && dshHome.trim() !== ''
+    ? dshHome.trim()
+    : resolveDshHome({ env });
   const effectiveSleep = typeof sleep === 'function' ? sleep : defaultSleep;
 
   // Step 1: in-process single-flight. Concurrent callers share one boot.
@@ -250,14 +386,13 @@ export function ensureManagedWebHub(options = {}) {
       if (reusable(peer)) return hubResult(peer.entry, peer.info, profile, true);
 
       if (now() >= deadlineMs) {
-        throw new Error(
-          `Timed out waiting for managed web hub boot lock (${bootTimeoutSec}s)\n${readLogTail(logFile)}`.trim(),
-        );
+        throw new Error(withLogTail(`Timed out waiting for managed web hub boot lock (${bootTimeoutSec}s)`, logFile));
       }
       await effectiveSleep(POLL_MS);
     }
 
     let child = null;
+    let handedOff = false;
     let logFd = null;
     /** @type {any} */
     let spawnError = null;
@@ -271,6 +406,15 @@ export function ensureManagedWebHub(options = {}) {
       // our step-2 probe and our lock acquisition.
       const doubleCheck = await probeManaged();
       if (reusable(doubleCheck)) return hubResult(doubleCheck.entry, doubleCheck.info, profile, true);
+
+      // Step 4b: gentle static precheck. Only when the target profile's
+      // package.json is readable and clearly declares its dependencies/bundles
+      // without dsh-crew-x do we fail fast before creating logs or spawning.
+      const pkgPath = join(effectiveDshHome, 'profiles', String(profile), 'package.json');
+      const profilePkg = readProfilePackage(pkgPath);
+      if (profilePkg !== null && !profileIncludesCrewBundle(profilePkg)) {
+        throw new Error(`Managed web hub profile "${profile}" (${pkgPath}) does not include dsh-crew-x`);
+      }
 
       // Step 5: prepare the log file and the child environment.
       mkdirSync(dirname(logFile), { recursive: true, mode: 0o700 });
@@ -331,13 +475,43 @@ export function ensureManagedWebHub(options = {}) {
         if (entry) {
           if (entryMatchesBoot(entry, child, exitInfo)) {
             const info = await effectivePing(entry.url);
-            if (info && info.ok && !info.draining) return hubResult(entry, info, profile, false);
+            if (info && info.ok && !info.draining) {
+              handedOff = true;
+              return hubResult(entry, info, profile, false);
+            }
           }
           if (exitInfo !== null && exitInfo.code === 0) {
             throw new Error(withLogTail('Managed web hub exited with code 0 before becoming ready', logFile));
           }
         } else if (exitInfo !== null && exitInfo.code === 0) {
           throw new Error(withLogTail('Managed web hub exited with code 0 before becoming ready', logFile));
+        }
+
+        // Step 7b: dynamic early stop. A hub that is already listening but
+        // answers 404 on the ping endpoint cannot serve this plugin, so stop
+        // waiting (and let `finally` terminate the child) immediately.
+        const logOrigin = extractHubUrlFromStdout(readLogTail(logFile));
+        if (logOrigin) {
+          let notFound = false;
+          if (typeof probePingStatus === 'function') {
+            const probed = await probePingStatus(logOrigin);
+            const status = isPlainObject(probed) ? probed.status : probed;
+            notFound = status === 404;
+          } else if (typeof pingUrl !== 'function') {
+            const probeTimeoutMs = Math.min(2000, Math.max(250, deadlineMs - now()));
+            notFound = (await defaultProbePingStatus(logOrigin, probeTimeoutMs)) === 404;
+          } else {
+            const info = await effectivePing(logOrigin);
+            notFound = isPlainObject(info) && info.status === 404;
+          }
+          if (notFound) {
+            throw new Error(
+              withLogTail(
+                `Managed web hub at ${logOrigin} returned HTTP 404 on ${PING_PATH}; profile "${profile}" does not appear to include dsh-crew-x`,
+                logFile,
+              ),
+            );
+          }
         }
 
         if (now() >= deadlineMs) {
@@ -355,6 +529,9 @@ export function ensureManagedWebHub(options = {}) {
       }
       if (logFd !== null) {
         try { closeSync(logFd); } catch {}
+      }
+      if (child && !handedOff && exitInfo === null) {
+        try { await effectiveTerminateChild(child); } catch {}
       }
       try { lock?.release?.(); } catch {}
     }
