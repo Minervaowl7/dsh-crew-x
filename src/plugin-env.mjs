@@ -15,6 +15,9 @@
 // loads — which is why migration means REPLACING the old assignment, never
 // adding the new name beside it.
 
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 export const PLUGIN_ENV_PREFIX = 'DSHPLUGIN_';
 export const LEGACY_ENV_PREFIX = 'DSH_';
 
@@ -36,6 +39,21 @@ export function pluginEnvName(suffix) {
 /** Legacy (pre-rename) name of the same variable. */
 export function legacyEnvName(suffix) {
   return LEGACY_ENV_PREFIX + suffix;
+}
+
+/**
+ * Resolve the host's DSH home directory without emitting the legacy
+ * plugin-variable deprecation warning. `DSH_HOME` belongs to the host (not to
+ * this plugin), so it is read here only to locate profiles; the plugin env
+ * ledger is deliberately left untouched.
+ *
+ * @param {{ env?: Record<string, string | undefined>, home?: string }} [options]
+ * @returns {string}
+ */
+export function resolveDshHome({ env = process.env, home = env?.HOME || env?.USERPROFILE || homedir() } = {}) {
+  const configured = env?.DSH_HOME;
+  if (typeof configured === 'string' && configured.trim() !== '') return configured.trim();
+  return join(home, '.dsh');
 }
 
 /**
