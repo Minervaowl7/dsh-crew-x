@@ -88,12 +88,36 @@ async function callRoute(spec, {
   return answer;
 }
 
-test('all 13 hub routes register with auth: anonymous', () => {
+test('13 hub routes split into exactly 5 anonymous routes and 8 host-authenticated panel routes', () => {
   const { specs, disposers } = mountRoutes();
   assert.equal(specs.length, 13, 'the hub registers exactly 13 routes');
+  const anonymousPaths = [
+    `${ROUTE_BASE}/ping`,
+    `${ROUTE_BASE}/jobs`,
+    `${ROUTE_BASE}/sessions`,
+    `${ROUTE_BASE}/providers`,
+    `${ROUTE_BASE}/worker-probe`,
+  ];
+  const hostAuthPaths = [
+    `${ROUTE_BASE}/provider-test`,
+    `${ROUTE_BASE}/config`,
+    `${ROUTE_BASE}/install/status`,
+    `${ROUTE_BASE}/install`,
+    `${ROUTE_BASE}/proc-alive`,
+    `${ROUTE_BASE}/proc-kill`,
+    `${ROUTE_BASE}/vision-models`,
+    `${ROUTE_BASE}/presets`,
+  ];
   for (const spec of specs) {
-    assert.equal(spec.auth, 'anonymous', `${spec.path} must carry auth: 'anonymous'`);
     assert.equal(typeof spec.handler, 'function', `${spec.path} has a handler`);
+  }
+  const anonymous = specs.filter((s) => s.auth === 'anonymous').map((s) => s.path).sort();
+  assert.deepEqual(anonymous, [...anonymousPaths].sort(), 'only the 5 MCP/watch-dependent routes are anonymous');
+  for (const path of hostAuthPaths) {
+    const spec = specs.find((s) => s.path === path);
+    assert.ok(spec, `${path} is registered`);
+    assert.equal(spec.auth, undefined, `${path} must defer to the DSH 0.3.x default auth: 'required'`);
+    assert.equal('auth' in spec, false, `${path} must not carry an explicit auth field`);
   }
   const paths = specs.map((s) => `${s.kind}:${s.path}`);
   assert.equal(new Set(paths).size, 13, 'no route is registered twice');
