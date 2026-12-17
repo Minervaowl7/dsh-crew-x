@@ -683,9 +683,14 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
     handle = await registry.ctx.agents.resume({
       resumeSessionId: rec.dshSessionId,
       agentOptions: registry.agentOptionsFor(rec),
-      setup: async (agentCtx) => {
+      setup: async (agentCtx, agent) => {
+        // DSH 0.3 passes `(agent.ctx, agent)` where `agentCtx` is a strict Cordis
+        // Context Proxy that throws if `.agent` is read directly without inject.
+        // Prefer the explicit `agent` arg, then Cordis `agentCtx.get('agent')`,
+        // falling back to `.agent` only on legacy plain mocks without `.get()`.
+        const session = agent?.session
+          ?? (typeof agentCtx?.get === 'function' ? agentCtx.get('agent')?.session : agentCtx?.agent?.session);
         try {
-          const session = agentCtx?.agent?.session;
           validateSessionTurnBinding({
             expectedCwd: session?.header?.cwd,
             actualCwd: resumeCwd,
@@ -697,7 +702,7 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
         }
         installModelSelection(agentCtx, rec.selectionRef);
         const presets = registry.ctx.get('agentPresets');
-        const persistedPreset = resolvePersistedSessionPreset(agentCtx?.agent?.session) ?? rec.preset ?? undefined;
+        const persistedPreset = resolvePersistedSessionPreset(session) ?? rec.preset ?? undefined;
         if (persistedPreset !== undefined && persistedPreset !== null) rec.preset = persistedPreset;
         if (presets !== undefined && persistedPreset !== undefined && persistedPreset !== null) {
           await presets.mount(agentCtx, persistedPreset);

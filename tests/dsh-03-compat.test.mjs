@@ -16,7 +16,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { mountHubRoutes } from '../src/hub/routes.mjs';
-import { snapshotEvents, resolvePersistedSessionPreset } from '../src/hub/persistent-sessions.mjs';
+import { WorkerRegistry } from '../src/hub/index.mjs';
+import { HubRequestError, snapshotEvents, resolvePersistedSessionPreset } from '../src/hub/persistent-sessions.mjs';
 import { countSettledTurns } from '../src/hub/persistent-runner.mjs';
 import { installVisionRoute } from '../src/vision-route.mjs';
 import { ensureManagedWebHub, extractHubUrlFromStdout } from '../src/hub-launcher.mjs';
@@ -403,4 +404,161 @@ test('defaultPingUrl builds the ping URL from the normalized loopback origin', (
   const body = source.slice(start, source.indexOf('catch {', start));
   assert.match(body, /const base = normalizeLoopbackHubUrl\(url\);/);
   assert.equal(body.includes('String(url ?? \'\')'), false, 'the old raw-string trimming is gone');
+});
+
+// ---------- Cordis 0.3 Context Proxy resume ----------
+
+/**
+ * Build a strict DSH 0.3 Cordis Context Proxy that forbids direct `.agent`
+ * property access without `inject`, while exposing `.get('agent')` and `.on()`.
+ */
+function createStrictCordisAgentCtx({ getAgent, listeners }) {
+  const target = {
+    get(name) {
+      if (name === 'agent') return getAgent?.();
+      return undefined;
+    },
+    on(name, fn) {
+      (listeners[name] ??= []).push(fn);
+    },
+  };
+  return new Proxy(target, {
+    get(obj, prop, receiver) {
+      if (prop === 'agent') {
+        throw new Error('cannot get property "agent" without inject');
+      }
+      return Reflect.get(obj, prop, receiver);
+    },
+  });
+}
+
+function createResumeTestRegistry({ onResume, mountedPresets = [] }) {
+  const ctx = {
+    logger: { warn() {}, info() {} },
+    get(name) {
+      if (name === 'agentPresets') {
+        return {
+          async resolve(id) { return { id: id ?? 'builtin-default' }; },
+          async mount(_agentCtx, presetId) { mountedPresets.push(presetId); },
+        };
+      }
+      return undefined;
+    },
+    sessions: { async flush() {} },
+    agents: {
+      async resume(options) {
+        return onResume(options);
+      },
+    },
+  };
+  const registry = new WorkerRegistry(ctx, { publish() {} }, { reaperIntervalMs: 0 });
+  registry.getConfig = () => ({
+    preset_flash: 'flash-preset',
+    preset_pro: 'pro-preset',
+    flash_model: 'flash-model',
+    pro_model: 'pro-model',
+  });
+  return registry;
+}
+
+test('recoverPersistentSessionOnce reads session from setup 2nd arg (agent) under strict Cordis Proxy', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-03-cordis-arg-'));
+  const otherDir = join(dir, 'other-workspace');
+  try {
+    const events = [
+      { type: 'turn/end', data: {} },
+      { type: 'agent-preset/selected', data: { agentPreset: 'persisted-preset' } },
+      { type: 'turn/end', data: {} },
+    ];
+    const mountedPresets = [];
+    let resumeMode = 'valid';
+    const registry = createResumeTestRegistry({
+      mountedPresets,
+      async onResume(options) {
+        const listeners = {};
+        const session = {
+          header: { cwd: resumeMode === 'valid' ? dir : otherDir, agentPreset: 'header-preset' },
+          snapshotEvents: () => events,
+        };
+        const agent = { session, id: options.resumeSessionId };
+        // `get('agent')` returns undefined here to prove the 2nd parameter (`agent?.session`) is used.
+        const agentCtx = createStrictCordisAgentCtx({ getAgent: () => undefined, listeners });
+        await options.setup(agentCtx, agent);
+        return { agent, async dispose() {} };
+      },
+    });
+
+    const rec = await registry.recoverPersistentSessionOnce('session-cordis-arg', {
+      cwd: dir,
+      tier: 'flash',
+      worktreeBaseDir: dir,
+    });
+    assert.equal(rec.preset, 'persisted-preset');
+    assert.equal(rec.turns, 2);
+    assert.deepEqual(mountedPresets, ['persisted-preset']);
+
+    resumeMode = 'mismatch';
+    await assert.rejects(
+      () => registry.recoverPersistentSessionOnce('session-cordis-arg-mismatch', {
+        cwd: dir,
+        tier: 'flash',
+        worktreeBaseDir: dir,
+      }),
+      (err) => err instanceof HubRequestError && err.status === 409 && err.code === 'SESSION_RESUME_FAILED'
+        && /SESSION_CWD_MISMATCH|does not match/.test(err.message),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('recoverPersistentSessionOnce falls back to agentCtx.get("agent")?.session under strict Cordis Proxy', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-03-cordis-get-'));
+  const otherDir = join(dir, 'other-workspace');
+  try {
+    const events = [
+      { type: 'turn/end', data: {} },
+      { type: 'agent-preset/selected', data: { agentPreset: 'fallback-preset' } },
+      { type: 'turn/end', data: {} },
+    ];
+    const mountedPresets = [];
+    let resumeMode = 'valid';
+    const registry = createResumeTestRegistry({
+      mountedPresets,
+      async onResume(options) {
+        const listeners = {};
+        const session = {
+          header: { cwd: resumeMode === 'valid' ? dir : otherDir, agentPreset: 'header-preset' },
+          snapshotEvents: () => events,
+        };
+        const agent = { session, id: options.resumeSessionId };
+        const agentCtx = createStrictCordisAgentCtx({ getAgent: () => agent, listeners });
+        // Omit the 2nd parameter (`agent`) so recovery must use `agentCtx.get('agent')?.session`.
+        await options.setup(agentCtx);
+        return { agent, async dispose() {} };
+      },
+    });
+
+    const rec = await registry.recoverPersistentSessionOnce('session-cordis-get', {
+      cwd: dir,
+      tier: 'flash',
+      worktreeBaseDir: dir,
+    });
+    assert.equal(rec.preset, 'fallback-preset');
+    assert.equal(rec.turns, 2);
+    assert.deepEqual(mountedPresets, ['fallback-preset']);
+
+    resumeMode = 'mismatch';
+    await assert.rejects(
+      () => registry.recoverPersistentSessionOnce('session-cordis-get-mismatch', {
+        cwd: dir,
+        tier: 'flash',
+        worktreeBaseDir: dir,
+      }),
+      (err) => err instanceof HubRequestError && err.status === 409 && err.code === 'SESSION_RESUME_FAILED'
+        && /SESSION_CWD_MISMATCH|does not match/.test(err.message),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
