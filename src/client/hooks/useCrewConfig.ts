@@ -147,9 +147,9 @@ export function useCrewConfig({ copy, post, setNotice }: UseCrewConfigArgs) {
   /** `hub_boot_timeout_sec` window (the schema's 1..120); refused here when outside it. */
   const hubBootSaved = (() => {
     const raw = config?.hub_boot_timeout_sec;
-    if (raw === null || raw === undefined || String(raw).trim() === '') return 25;
+    if (raw === null || raw === undefined || String(raw).trim() === '') return 60;
     const n = Number(raw);
-    return Number.isFinite(n) ? n : 25;
+    return Number.isFinite(n) ? n : 60;
   })();
   const commitHubBoot = () => {
     if (hubBootDraft === null) return;

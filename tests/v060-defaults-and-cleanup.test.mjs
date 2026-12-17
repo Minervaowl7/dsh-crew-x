@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { GLOBAL_CONFIG_DEFAULTS } from '../src/config-store.mjs';
 import { buildExpectedFiles } from '../scripts/sync-host-docs.mjs';
 import {
@@ -16,6 +17,12 @@ import {
   uninstallCodex,
   uninstallGrok,
 } from '../src/install/install.mjs';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+
+function readRepoFile(relPath) {
+  return readFileSync(join(repoRoot, relPath), 'utf8');
+}
 
 function makeTempHome(tag) {
   return mkdtempSync(join(tmpdir(), `dsh-crew-v060-${tag}-`));
@@ -49,6 +56,80 @@ test('GLOBAL_CONFIG_DEFAULTS reflects v0.6.0 factory defaults', () => {
   assert.equal(GLOBAL_CONFIG_DEFAULTS.vision_provider, 'off');
   assert.equal(GLOBAL_CONFIG_DEFAULTS.vision_model, '');
   assert.equal(GLOBAL_CONFIG_DEFAULTS.imagegen_provider, 'off');
+});
+
+test('useCrewConfig hubBootSaved falls back to 60 seconds for missing or invalid values', () => {
+  const source = readRepoFile('src/client/hooks/useCrewConfig.ts');
+  const initializer = source.match(/const hubBootSaved = \(\(\) => \{[\s\S]*?\}\)\(\);/);
+  assert.ok(initializer, 'hubBootSaved initializer must exist');
+  const body = initializer[0];
+  assert.equal(
+    body.includes("if (raw === null || raw === undefined || String(raw).trim() === '') return 60;"),
+    true,
+    'hubBootSaved must fall back to 60 seconds for a missing or blank value',
+  );
+  assert.equal(
+    body.includes('return Number.isFinite(n) ? n : 60;'),
+    true,
+    'hubBootSaved must fall back to 60 seconds for a non-finite value',
+  );
+  assert.equal(body.includes('return 25;'), false, 'hubBootSaved must not retain the old 25-second missing-value fallback');
+  assert.equal(body.includes(': 25;'), false, 'hubBootSaved must not retain the old 25-second non-finite fallback');
+});
+
+test('all 4 dsh-config docs use the v0.6.0 inline and hub boot defaults with LF line endings', () => {
+  const docs = [
+    'agy/skills/dsh-config/SKILL.md',
+    'codex/prompts/dsh-config.md',
+    'commands/config.md',
+    'grok/commands/dsh-config.md',
+  ];
+  for (const relPath of docs) {
+    const content = readRepoFile(relPath);
+    assert.equal(
+      content.includes('`inline_max_chars=<int>` (`50000` default;'),
+      true,
+      `${relPath} must document inline_max_chars default 50000`,
+    );
+    assert.equal(content.includes('20000'), false, `${relPath} must not retain the old inline_max_chars default 20000`);
+    assert.equal(
+      content.includes('| `hub_boot_timeout_sec` | `60` |'),
+      true,
+      `${relPath} must document hub_boot_timeout_sec default 60`,
+    );
+    assert.doesNotMatch(
+      content,
+      /hub_boot_timeout_sec[^\n]*\b25\b/,
+      `${relPath} must not retain the old hub_boot_timeout_sec default 25`,
+    );
+    if (relPath.startsWith('grok/')) {
+      assert.equal(content.includes('dsh-crew__dsh_worker_config'), true, `${relPath} must use namespaced dsh-crew__dsh_worker_config`);
+    } else {
+      assert.equal(content.includes('dsh-crew__'), false, `${relPath} must not use grok-only dsh-crew__ prefix`);
+    }
+    assert.equal(content.includes('\r\n'), false, `${relPath} must use LF line endings`);
+  }
+});
+
+test('templates and READMEs contain no legacy inline_max_chars 20000 or hub_boot_timeout_sec 25 defaults', () => {
+  const files = [
+    ...readdirSync(join(repoRoot, 'templates')).map((name) => `templates/${name}`),
+    'README.md',
+    'README.zh.md',
+  ];
+  for (const relPath of files) {
+    const content = readRepoFile(relPath);
+    assert.doesNotMatch(
+      content,
+      /inline_max_chars[^\n]*\b20000\b/,
+      `${relPath} must not retain the old inline_max_chars default 20000`,
+    );
+    assert.doesNotMatch(
+      content,
+      /hub_boot_timeout_sec[^\n]*\b25\b/,
+      `${relPath} must not retain the old hub_boot_timeout_sec default 25`,
+    );
+  }
 });
 
 test('sync-host-docs buildExpectedFiles emits only the 4 host playbooks with LF line endings', () => {
