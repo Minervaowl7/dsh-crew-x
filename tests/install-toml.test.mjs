@@ -20,16 +20,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const TEMPLATE_DIR = join(REPO_ROOT, 'codex', 'agents');
-const TEMPLATES = ['ds-flash.toml', 'ds-pro.toml'];
-const PLACEHOLDER = '<PATH_TO_DSH_CREW_X>';
-const PLACEHOLDER_SERVER = `${PLACEHOLDER}/src/server.mjs`;
 
 const PY_PARSE = 'import sys, json, tomllib; print(json.dumps(tomllib.loads(sys.stdin.read())))';
 
@@ -110,53 +106,23 @@ test('installGrok writes a config.toml that parses', { skip: NO_TOML_PARSER }, (
   assert.match(server.args[0], /server\.mjs$/);
 });
 
-test('the shipped codex templates carry the placeholder, not one machine\'s path', () => {
-  // Needs no TOML parser, so it must not be skipped with the parsing checks.
-  for (const f of TEMPLATES) {
-    const text = readFileSync(join(TEMPLATE_DIR, f), 'utf8');
+test('installCodex writes prompts only and cleans up legacy ds-flash/ds-pro roles', () => {
+  const legacyDir = join(home, '.codex', 'agents');
+  mkdirSync(legacyDir, { recursive: true });
+  writeFileSync(join(legacyDir, 'ds-flash.toml'), 'name = "ds-flash"\n');
+  writeFileSync(join(legacyDir, 'ds-pro.toml'), 'name = "ds-pro"\n');
+  writeFileSync(join(legacyDir, 'custom-user-agent.toml'), 'name = "custom"\n');
 
-    // A committed absolute macOS path would ship one user's layout to
-    // everyone; the placeholder is what installCodex substitutes.
-    assert.equal(text.includes('/Users/'), false, `${f}: committed a macOS home path`);
-    assert.ok(text.includes(PLACEHOLDER_SERVER), `${f}: missing ${PLACEHOLDER_SERVER}`);
-  }
-});
-
-test('the shipped codex templates parse and keep the 2h timeout', { skip: NO_TOML_PARSER }, () => {
-  // installCodex renders a template with a textual replace and never reflows
-  // it, so a broken template stays broken all the way into ~/.codex/agents.
-  for (const f of TEMPLATES) {
-    const parsed = parseToml(readFileSync(join(TEMPLATE_DIR, f), 'utf8'));
-    assert.ok(parsed.ok, `template ${f}: ${parsed.error}`);
-    assert.equal(
-      parsed.value.mcp_servers['dsh-crew'].tool_timeout_sec,
-      7200,
-      `${f}: template must keep the 2h worker timeout`,
-    );
-  }
-});
-
-test('installCodex writes agent roles that parse', { skip: NO_TOML_PARSER }, () => {
   const result = install.installCodex({ home });
   assert.equal(result.ok, true);
+  assert.equal(existsSync(join(home, '.codex', 'prompts', 'dsh-playbook.md')), true);
+  assert.equal(existsSync(join(legacyDir, 'ds-flash.toml')), false);
+  assert.equal(existsSync(join(legacyDir, 'ds-pro.toml')), false);
+  assert.equal(existsSync(join(legacyDir, 'custom-user-agent.toml')), true);
+  assert.equal(install.installStatus({ home }).codex.installed, true);
 
-  for (const f of TEMPLATES) {
-    const text = readFileSync(join(home, '.codex', 'agents', f), 'utf8');
-
-    // The placeholder parses fine, so only an explicit check catches a
-    // rendering step that quietly did nothing.
-    assert.equal(text.includes(PLACEHOLDER), false, `${f}: placeholder left in the rendered file`);
-
-    const parsed = parseToml(text);
-    assert.ok(parsed.ok, `${f}: ${parsed.error}`);
-    const server = parsed.value.mcp_servers['dsh-crew'];
-    assert.equal(server.command, 'node');
-
-    // A path that merely ends in server.mjs is not enough — if the file is not
-    // there, codex loads a role whose MCP server cannot start.
-    assert.match(server.args[0], /server\.mjs$/);
-    assert.equal(server.args[0].includes(PLACEHOLDER), false, `${f}: args[0] still holds the placeholder`);
-    assert.equal(existsSync(server.args[0]), true, `${f}: args[0] points at a missing file: ${server.args[0]}`);
-    assert.equal(server.tool_timeout_sec, 7200);
-  }
+  const unres = install.uninstallCodex({ home });
+  assert.equal(unres.ok, true);
+  assert.equal(existsSync(join(home, '.codex', 'prompts', 'dsh-playbook.md')), false);
+  assert.equal(install.installStatus({ home }).codex.installed, false);
 });

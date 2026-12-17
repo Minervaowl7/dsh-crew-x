@@ -888,7 +888,7 @@ test('tools/list advertises the five hub routing knobs on dsh_worker_config', as
     assert.equal(cfg.payload.hub_auto_start, true);
     assert.equal(cfg.payload.hub_idle_shutdown_sec, 300);
     assert.equal(cfg.payload.hub_profile, 'web');
-    assert.equal(cfg.payload.hub_boot_timeout_sec, 25);
+    assert.equal(cfg.payload.hub_boot_timeout_sec, 60);
     assert.deepEqual(fakeDsh.invocations(), [], 'reading config defaults must never spawn a hub');
   } finally {
     await mcp.stop();

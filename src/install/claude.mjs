@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { migrateLegacyConfigDir, readJson } from '../config-store.mjs';
 import { findUsableBash } from '../win-spawn.mjs';
 import { agyMcpPermissionRule } from './agy.mjs';
-import { backup, LEGACY_MCP_TOOLS, ROOT } from './shared.mjs';
+import { backup, cleanupLegacyAgents, LEGACY_MCP_TOOLS, ROOT } from './shared.mjs';
 
 const PLUGIN_NAME = 'dsh-crew-x';
 const MARKETPLACE_NAME = 'dsh-crew-x';
@@ -89,6 +89,9 @@ export async function installClaudeCode({ home = homedir(), statusline = false, 
   // need a manifest written into whatever directory the user cloned into.
   const mpDir = ROOT;
   actions.push(`marketplace: ${mpDir} (self-marketplace, source ./)`);
+
+  // Clean up any legacy ds-flash / ds-pro user agent files left by older versions.
+  cleanupLegacyAgents(join(home, '.claude', 'agents'), ['ds-flash.md', 'ds-pro.md'], actions);
 
   // 2. settings.json: marketplace + enabledPlugins + permissions allowlist.
   const settingsFile = join(home, '.claude', 'settings.json');
@@ -274,9 +277,10 @@ export function installHudSegment({ home = homedir(), _findBash = findUsableBash
 /** @param {Record<string, any>} [options] */
 export async function uninstallClaudeCode({ home = homedir() } = {}) {
   const actions = [];
+  cleanupLegacyAgents(join(home, '.claude', 'agents'), ['ds-flash.md', 'ds-pro.md'], actions);
   const settingsFile = join(home, '.claude', 'settings.json');
   const settings = readJson(settingsFile, null);
-  if (!settings) return { ok: true, actions: ['settings.json not found'] };
+  if (!settings) return { ok: true, actions: actions.length ? actions : ['settings.json not found'] };
   backup(settingsFile);
   // A legacy `dsh-crew` marketplace pointing somewhere other than this repo
   // belongs to a third party: keep it, and keep its plugin entry and rules.

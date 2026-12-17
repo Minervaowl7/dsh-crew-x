@@ -58,7 +58,7 @@ test('custom provider argv[] mode passes spaces and single quotes verbatim witho
       '--q',
       "what's in this & image?",
       '--m',
-      'haiku',
+      '',
     ]);
   } finally {
     rmSync(work, { recursive: true, force: true });

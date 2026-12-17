@@ -166,8 +166,8 @@ export function MultimodalCard({
   const deleteProvider = (id: string) => {
     if (!config) return;
     const patch: Partial<CrewConfig> = { custom_providers: customProviders.filter((p) => p.id !== id) };
-    if (config.vision_provider === id) { patch.vision_provider = 'claude-code'; patch.vision_model = 'haiku'; }
-    if (config.imagegen_provider === id) patch.imagegen_provider = 'codex';
+    if (config.vision_provider === id) { patch.vision_provider = 'off'; patch.vision_model = ''; }
+    if (config.imagegen_provider === id) patch.imagegen_provider = 'off';
     setConfig((c) => (c ? { ...c, ...patch } : c));
     void applyPatch(patch);
   };

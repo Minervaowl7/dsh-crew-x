@@ -202,7 +202,7 @@ function entryMatchesBoot(entry, child, exitInfo) {
 export function ensureManagedWebHub(options = {}) {
   const {
     profile = 'web',
-    bootTimeoutSec = 25,
+    bootTimeoutSec = 60,
     idleShutdownSec = 300,
     dshBin = 'dsh',
     env = process.env,

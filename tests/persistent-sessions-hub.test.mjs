@@ -933,13 +933,13 @@ test('an unknown session id resumes the persisted log once and validates its hea
   assert.ok((resumedBuilt.listeners['system-prompt/assemble'] ?? []).length > 0,
     'a resumed persistent runtime must still register system-prompt/assemble');
   assert.deepEqual(resumedBuilt.agent.model.current(), {
-    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'max',
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
   }, 'the resumed runtime syncs its persisted selection to the requested tier/effort');
   assert.deepEqual(fake.log.modelSelects.filter((s) => s.sessionId === 'session-lost-1'), [{
-    sessionId: 'session-lost-1', provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'max',
+    sessionId: 'session-lost-1', provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
   }], 'the first resumed turn calls agent.model.select() once to adopt the requested selection');
   assert.deepEqual(fake.agents.get('session-lost-1').agent.model.current(), {
-    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'max',
+    provider: 'deepseek-official', model: 'flash-model', reasoningEffort: 'high',
   });
   assert.deepEqual(fake.log.routes, [], 'this test overrides followup(), so no route was recorded');
 });
@@ -1351,7 +1351,7 @@ test('spawnPersistentSession and startPersistentTurn support custom_tiers and fa
   assert.equal(turn1.model, 'qwen3:32b');
   assert.equal(turn1.preset, 'coder-preset');
   assert.deepEqual(routeOf(fake.log.routes[0]), {
-    provider: 'ollama', model: 'qwen3:32b', reasoningEffort: 'max',
+    provider: 'ollama', model: 'qwen3:32b', reasoningEffort: 'high',
   });
 
   // Continuing on an unknown explicit tier fails with 400 INVALID_TIER without mutating the record.

@@ -112,7 +112,7 @@ function validEffort(value) {
  *   1. An EXPLICIT `specEffort` (present, non-null, non-blank) must be a valid
  *      effort — an unknown one is a 400 INVALID_EFFORT, never a silent default.
  *   2. Otherwise the first VALID value wins: `specEffort` -> `fallbackEffort`
- *      -> `cfg.default_effort` -> 'max'.
+ *      -> `cfg.default_effort` -> 'high'.
  *
  * @param {unknown} specEffort
  * @param {Record<string, any>} [cfg]
@@ -126,7 +126,7 @@ export function resolveDefaultEffort(specEffort, cfg, fallbackEffort = null) {
   if (explicit && validEffort(specEffort) === null) {
     throw new HubRequestError(`unknown effort ${JSON.stringify(specEffort)}`, { status: 400, code: 'INVALID_EFFORT' });
   }
-  return /** @type {import('../types.d.ts').EffortLevel} */ (validEffort(specEffort) ?? validEffort(fallbackEffort) ?? validEffort(cfg?.default_effort) ?? 'max');
+  return /** @type {import('../types.d.ts').EffortLevel} */ (validEffort(specEffort) ?? validEffort(fallbackEffort) ?? validEffort(cfg?.default_effort) ?? 'high');
 }
 
 /**
@@ -230,7 +230,7 @@ export async function spawnOneShot(registry, {
   // runtime, session, job or lock is created, so a refusal costs nothing.
   assertBindingAllowed({ provider: resolvedProvider, model: resolvedModel }, cfg);
   // Effort: one shared resolver. An explicit but invalid effort is a 400,
-  // otherwise spec -> cfg.default_effort -> 'max' (see resolveDefaultEffort).
+  // otherwise spec -> cfg.default_effort -> 'high' (see resolveDefaultEffort).
   const resolvedEffort = resolveDefaultEffort(effort, cfg);
   // Validate permission & ceiling before touching cwd, loader, or sessions.
   const perm = resolveWorkerPermission({

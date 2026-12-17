@@ -738,7 +738,7 @@ export function createHubClient({
       target = 'auto',
       autoStart = true,
       profile = 'web',
-      bootTimeoutSec = 25,
+      bootTimeoutSec = 60,
       idleShutdownSec = 300,
       allowAutoStart = false,
       env: envOverride,

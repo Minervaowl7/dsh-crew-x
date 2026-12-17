@@ -136,7 +136,7 @@ test('GLOBAL_CONFIG_DEFAULTS carries all five hub_* keys with their documented d
   assert.equal(GLOBAL_CONFIG_DEFAULTS.hub_auto_start, true);
   assert.equal(GLOBAL_CONFIG_DEFAULTS.hub_idle_shutdown_sec, 300);
   assert.equal(GLOBAL_CONFIG_DEFAULTS.hub_profile, 'web');
-  assert.equal(GLOBAL_CONFIG_DEFAULTS.hub_boot_timeout_sec, 25);
+  assert.equal(GLOBAL_CONFIG_DEFAULTS.hub_boot_timeout_sec, 60);
 });
 
 test('the hub_* defaults agree with the dsh_worker_config schema bounds in src/server.mjs', () => {

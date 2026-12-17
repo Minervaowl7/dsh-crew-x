@@ -196,7 +196,7 @@ dsh plugin --profile web add dsh-connect-workbuddy
     </td>
     <td width="50%" valign="top">
       <strong>按字符索引落档</strong><br />
-      超过 <code>inline_max_chars</code>（默认 <code>20000</code>；<code>0</code> 强制落档）的输出自动写入 <code>&lt;cwd&gt;/.dsh-reports/</code>，向主模型仅回传紧凑摘要、1-based <code>report_index</code> 标题行号目录与 <code>tail_summary</code>。
+      超过 <code>inline_max_chars</code>（默认 <code>50000</code>；<code>0</code> 强制落档）的输出自动写入 <code>&lt;cwd&gt;/.dsh-reports/</code>，向主模型仅回传紧凑摘要、1-based <code>report_index</code> 标题行号目录与 <code>tail_summary</code>。
     </td>
   </tr>
   <tr>
@@ -222,7 +222,7 @@ dsh plugin --profile web add dsh-connect-workbuddy
 | **派发与等待模型** | 多工具重叠 + 手动轮询 `status` | 统一 `dsh_swarm_worker` + 事件驱动 `/jobs/wait` 与 `dsh-watch.mjs`（`< 150` 字符唤醒） |
 | **模型目录与探针** | 手写 `config.json` | 可视化 Provider/模型下拉目录、自定义 ID 与逐行 tool-call 连通性探针 |
 | **沙盒与 Windows ACL** | 全局模式，受限目录报 `Win32 5` | 4 档逐任务权限 + 权限天花板 + `%TEMP%\dsh-crew-worktrees` 降级 + `win-spawn.mjs` |
-| **结果输出管理** | 大段原始报告全量回传 | 按字符阈值落档（`inline_max_chars: 20000`）+ 1-based `report_index` + `tail_summary` |
+| **结果输出管理** | 大段原始报告全量回传 | 按字符阈值落档（`inline_max_chars: 50000`）+ 1-based `report_index` + `tail_summary` |
 | **并发与目录锁** | 同工作区严格串行 | 反查自愈排他写锁（5 处泄漏路径全闭合）+ `allow_concurrent_cwd` 并行只读扇出 |
 | **停滞与预算守卫** | 卡死或循环失控时无限挂起 | `stall_timeout_sec`（`180s`）、`on_approval`、`max_steps`、`max_output_tokens` 与有界 5s `dispose()` |
 
@@ -365,7 +365,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
 {
   "mode": "auto",                                    // auto | hub
   "default_tier": "flash",                           // flash | pro
-  "default_effort": "max",                           // off | high | max
+  "default_effort": "high",                          // off | high | max
   "persistent_sessions": false,                      // 持久会话全局开关
   "persistent_session_idle_timeout_enabled": true,   // 空闲自动回收开关
   "persistent_session_idle_timeout_minutes": 30,     // 空闲回收阈值（1–1440 分钟）
@@ -377,14 +377,16 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
   "on_approval": "abort",                            // abort | wait（触发审批时的策略）
   "max_steps": null,                                 // 单次任务步数上限（null 不限）
   "max_output_tokens": null,                         // 单次任务输出 Token 上限（null 不限）
-  "inline_max_chars": 20000,                         // >0 阈值 | 0 强制落档 | -1 禁止落档
+  "inline_max_chars": 50000,                         // >0 阈值 | 0 强制落档 | -1 禁止落档
   "hub_target": "auto",                              // auto | desktop | web（先去哪找 Hub）
   "hub_auto_start": true,                            // 是否允许按需冷启托管 Web Hub
   "hub_idle_shutdown_sec": 300,                      // 托管 Hub 空闲自动关停秒数（0 关闭）
   "hub_profile": "web",                              // 传给 dsh --profile <name> --no-open --port 0
-  "hub_boot_timeout_sec": 25                         // 等待托管 Hub 就绪的秒数（1–120）
+  "hub_boot_timeout_sec": 60                         // 等待托管 Hub 就绪的秒数（1–120）
 }
 ```
+
+> **提示（无人值守长耗时任务）：** 向 DSH 派发明确需要长时间运行的无人值守任务时，建议放宽所有限制参数（例如将 `default_timeout_seconds` / `timeout_seconds` 调大至最高 `7200`，将 `stall_timeout_sec` 设为 `0` 或更大的窗口，保持 `max_steps: null`、`max_output_tokens: null` 等），避免正常的长耗时工作被提前中止。
 
 #### Hub 路由（`hub_target` 与托管 Web Hub）
 
@@ -394,7 +396,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
 | `hub_auto_start` | `true` | 权限位：派发是否允许冷启一个托管的 `dsh --profile <profile> --no-open --port 0`。关闭后只用已运行的 Hub，且没有任何可达 Hub 时报以 `HUB_UNAVAILABLE` 失败关闭（standalone 回退已在 v0.6.0 退役）。 |
 | `hub_idle_shutdown_sec` | `300` | 自动拉起的托管 Hub 空闲多少秒后自行退出；仅在无活跃等待者、无运行中任务且无活跃持久会话时计时。填 `0` 永不自动关停。 |
 | `hub_profile` | `web` | 冷启托管 Hub 时传给 `dsh --profile <name> --no-open --port 0` 的 profile 名，必填。 |
-| `hub_boot_timeout_sec` | `25` | 等待托管 Hub 就绪的最长秒数，超时按「Hub 不可达」（`retryable`）上报。 |
+| `hub_boot_timeout_sec` | `60` | 等待托管 Hub 就绪的最长秒数，超时按「Hub 不可达」（`retryable`）上报。 |
 
 - **单机最多一个托管 Hub**：`hub-boot.lock` 串行化并发冷启（落败方等待胜出方而非另起一个），`managed-hub.json` 记录存活的 `{ pid, url, profile, started_at }`，因此第二个 MCP server 会直接发现它，不会另起一个。
 - **路由钉死**：一旦解析出 Hub，任务与其持久会话的后续轮次都钉在该 URL 上；刻意跳过重新解析 —— 会话绝不会中途迁移。

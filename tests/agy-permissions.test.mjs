@@ -71,8 +71,9 @@ test('installAgy with permissions="none" / false leaves settings.json untouched 
     const settingsFile = join(home, '.gemini', 'antigravity-cli', 'settings.json');
     assert.equal(existsSync(settingsFile), false);
     assert.equal(existsSync(join(home, '.gemini', 'config', 'mcp_config.json')), true);
-    assert.equal(existsSync(join(home, '.gemini', 'config', 'agents', 'ds-flash.md')), true);
-    assert.equal(existsSync(join(home, '.gemini', 'config', 'agents', 'ds-pro.md')), true);
+    assert.equal(existsSync(join(home, '.gemini', 'config', 'agents', 'ds-flash.md')), false);
+    assert.equal(existsSync(join(home, '.gemini', 'config', 'agents', 'ds-pro.md')), false);
+    assert.equal(existsSync(join(home, '.gemini', 'config', 'skills', 'dsh-playbook', 'SKILL.md')), true);
 
     const status = installMod.installStatus({ home });
     assert.equal(status.agy.installed, true);
@@ -318,35 +319,9 @@ test('Desktop UI rules helpers in install.mjs and client agy-permissions-view.ts
   );
 });
 
-test('agy/agents/ds-flash.md and ds-pro.md enforce one-shot low-tier forwarding, permission passthrough, and verbatim relay', () => {
-  for (const [file, expectedTier] of [
-    ['ds-flash.md', '"flash"'],
-    ['ds-pro.md', '"pro"'],
-  ]) {
-    const text = readFileSync(join(ROOT, 'agy', 'agents', file), 'utf8');
-    assert.match(text, /^---[\s\S]*?\nmodel:\s*gemini-3\.8-flash-low\r?\n/m, `${file} must pin forwarding model to gemini-3.8-flash-low`);
-    assert.equal(/\nmodel:\s*flash\r?\n/m.test(text), false, `${file} must not use bare model: flash`);
-    assert.match(text, /\bsubagent:\s*true\b/);
-    assert.match(text, /ONE-SHOT/i);
-    assert.match(text, /NEVER reuse/i);
-    assert.match(text, /NEVER poll/i);
-    assert.match(text, /dsh_swarm_worker/);
-    assert.equal(/dsh_run_worker|dsh_spawn_worker/.test(text), false, `${file} must not name the pre-v0.3.0 dispatch tools`);
-    assert.equal(/wait_seconds/.test(text), false, `${file} must not reference wait_seconds`);
-    assert.match(text, new RegExp(`tier.*${expectedTier}`));
-    assert.match(text, /workspace-write/);
-    assert.match(text, /do NOT force `"read-only"`/i);
-    for (const field of ['permission', 'preset', 'allow_concurrent_cwd', 'inline_limit', 'full_reply']) {
-      assert.ok(text.includes(field), `${file} must document passthrough of ${field}`);
-    }
-    for (const outputField of ['report_path', 'summary', 'summary_missing']) {
-      assert.ok(text.includes(outputField), `${file} must document verbatim relay of ${outputField}`);
-    }
-  }
-});
-
-test('every host agent template uses dsh_swarm_worker and never the pre-v0.3.0 tools', () => {
-  const templates = [
+test('the 4 retired forwarding-agent directories and templates/agent.core.md are removed', () => {
+  const retired = [
+    join(ROOT, 'templates', 'agent.core.md'),
     join(ROOT, 'agents', 'ds-flash.md'),
     join(ROOT, 'agents', 'ds-pro.md'),
     join(ROOT, 'agy', 'agents', 'ds-flash.md'),
@@ -356,16 +331,25 @@ test('every host agent template uses dsh_swarm_worker and never the pre-v0.3.0 t
     join(ROOT, 'grok', 'agents', 'ds-flash.md'),
     join(ROOT, 'grok', 'agents', 'ds-pro.md'),
   ];
-  for (const file of templates) {
+  for (const file of retired) {
+    assert.equal(existsSync(file), false, `${file} must be retired/deleted`);
+  }
+});
+
+test('the four playbooks enforce direct MCP calling for main & subagents, mandatory cancel before abandonment, and no forwarding-agent or AGY persistent strategy', () => {
+  const playbooks = [
+    join(ROOT, 'agy', 'skills', 'dsh-playbook', 'SKILL.md'),
+    join(ROOT, 'commands', 'playbook.md'),
+    join(ROOT, 'codex', 'prompts', 'dsh-playbook.md'),
+    join(ROOT, 'grok', 'commands', 'dsh-playbook.md'),
+  ];
+  for (const file of playbooks) {
     const text = readFileSync(file, 'utf8');
-    assert.match(text, /dsh_swarm_worker/, `${file} must call dsh_swarm_worker`);
-    assert.equal(/dsh_run_worker|dsh_spawn_worker/.test(text), false, `${file} still names a removed tool`);
-    assert.equal(/wait_seconds/.test(text), false, `${file} still references wait_seconds`);
-    // The forwarder is a single-task, blocking dispatcher: `task` + wait:true.
-    assert.match(text, /wait`?\s*[:=]\s*`?true/i, `${file} must pass wait: true`);
-    for (const guardField of ['stall_timeout_sec', 'on_approval', 'max_steps', 'max_output_tokens']) {
-      assert.ok(text.includes(guardField), `${file} must document passthrough of ${guardField}`);
-    }
+    assert.equal(/ds-flash|ds-pro/i.test(text), false, `${file} must not reference retired ds-flash/ds-pro`);
+    assert.match(text, /equal rights/i, `${file} must note subagents and main agent have equal rights`);
+    assert.match(text, /dsh_worker_cancel[\s\S]*unsettled/i, `${file} must require dsh_worker_cancel on unsettled job_ids`);
+    assert.match(text, /inline_max_chars[^\n]*50000/, `${file} must reflect inline_max_chars: 50000`);
+    assert.equal(/Persistent session bounds/i.test(text), false, `${file} must not carry the AGY persistent session strategy section`);
   }
 });
 

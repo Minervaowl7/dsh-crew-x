@@ -380,7 +380,7 @@ test('GLOBAL_CONFIG_DEFAULTS carries the five v0.4.0 hub defaults without distur
     hub_auto_start: 'true',
     hub_idle_shutdown_sec: '300',
     hub_profile: "'web'",
-    hub_boot_timeout_sec: '25',
+    hub_boot_timeout_sec: '60',
   };
   for (const [key, value] of Object.entries(expectations)) {
     const match = new RegExp(`\\n\\s*${key}:\\s*([^,\\n]+),`).exec(block);

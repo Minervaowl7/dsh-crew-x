@@ -1132,7 +1132,7 @@ test('resolveDefaultEffort: explicit wins, an invalid explicit effort is a 400, 
   // 3. A blank/absent value is NOT explicit, so it falls through the chain.
   assert.equal(resolveDefaultEffort('   ', { default_effort: 'off' }), 'off');
   assert.equal(resolveDefaultEffort('', { default_effort: 'off' }), 'off');
-  assert.equal(resolveDefaultEffort(undefined, {}), 'max');
+  assert.equal(resolveDefaultEffort(undefined, {}), 'high');
 
   // 4. fallbackEffort (a live session's current choice) outranks cfg.
   assert.equal(resolveDefaultEffort(undefined, { default_effort: 'high' }, 'off'), 'off');
@@ -1143,15 +1143,15 @@ test('resolveDefaultEffort: explicit wins, an invalid explicit effort is a 400, 
   assert.equal(resolveDefaultEffort(undefined, { default_effort: 'off' }), 'off');
   assert.equal(resolveDefaultEffort(undefined, { default_effort: ' max ' }), 'max');
 
-  // 6. Nothing usable anywhere: 'max', and a GARBAGE config value cannot break
+  // 6. Nothing usable anywhere: 'high', and a GARBAGE config value cannot break
   //    the chain either.
-  assert.equal(resolveDefaultEffort(undefined, {}), 'max');
-  assert.equal(resolveDefaultEffort(undefined, undefined), 'max');
-  assert.equal(resolveDefaultEffort(undefined, null, null), 'max');
-  assert.equal(resolveDefaultEffort(undefined, { default_effort: 'turbo' }), 'max',
+  assert.equal(resolveDefaultEffort(undefined, {}), 'high');
+  assert.equal(resolveDefaultEffort(undefined, undefined), 'high');
+  assert.equal(resolveDefaultEffort(undefined, null, null), 'high');
+  assert.equal(resolveDefaultEffort(undefined, { default_effort: 'turbo' }), 'high',
     'an invalid CONFIG value degrades to the default instead of throwing');
-  assert.equal(resolveDefaultEffort(undefined, { default_effort: '' }, ''), 'max');
-  assert.equal(resolveDefaultEffort(undefined, { default_effort: 'turbo' }, 'high'), 'high',
+  assert.equal(resolveDefaultEffort(undefined, { default_effort: '' }, ''), 'high');
+  assert.equal(resolveDefaultEffort(undefined, { default_effort: 'turbo' }, 'max'), 'max',
     'an invalid config value also yields to a valid fallback');
 });
 
@@ -1184,20 +1184,20 @@ test('spawnOneShot takes the effort from cfg.default_effort, never a hard-coded 
   assert.equal(off.effort, 'off');
   assert.equal(createdAgentOptions(offFake, off.sessionId).reasoningEffort, 'off');
 
-  // 4. Nothing configured anywhere: the documented 'max' fallback.
+  // 4. Nothing configured anywhere: the documented 'high' fallback.
   const plainFake = makeEffortProbe();
   const plainRegistry = makeRegistry(plainFake); // no default_effort at all
   const plain = await plainRegistry.spawn({ task: 'no cfg effort', cwd: WORKSPACE });
   await plain.promise;
-  assert.equal(plain.effort, 'max', 'the one remaining fallback is max');
-  assert.equal(createdAgentOptions(plainFake, plain.sessionId).reasoningEffort, 'max');
+  assert.equal(plain.effort, 'high', 'the one remaining fallback is high');
+  assert.equal(createdAgentOptions(plainFake, plain.sessionId).reasoningEffort, 'high');
 
-  // 5. An invalid cfg value degrades to 'max' instead of failing the dispatch.
+  // 5. An invalid cfg value degrades to 'high' instead of failing the dispatch.
   const bogusFake = makeEffortProbe();
   const bogusRegistry = makeConfiguredRegistry(bogusFake, { default_effort: 'turbo' });
   const bogus = await bogusRegistry.spawn({ task: 'bogus cfg effort', cwd: WORKSPACE });
   await bogus.promise;
-  assert.equal(bogus.effort, 'max');
+  assert.equal(bogus.effort, 'high');
 
   // 6. An explicit INVALID effort is refused BEFORE any runtime is built, so a
   //    typo cannot burn a budget under a setting the caller never chose.
@@ -1254,12 +1254,12 @@ test('spawnPersistentSession and startPersistentTurn resolve the effort through 
   assert.equal(createdAgentOptions(offFake, off.sessionId).reasoningEffort, 'off');
   await off.promise;
 
-  // And with nothing configured, the fallback is still 'max'.
+  // And with nothing configured, the fallback is still 'high'.
   const plainFake = makeEffortProbe();
   const plainRegistry = makeRegistry(plainFake);
   const plain = await plainRegistry.spawnPersistentSession({ task: 'no cfg effort', cwd: WORKSPACE });
-  assert.equal(plain.effort, 'max');
-  assert.equal(createdAgentOptions(plainFake, plain.sessionId).reasoningEffort, 'max');
+  assert.equal(plain.effort, 'high');
+  assert.equal(createdAgentOptions(plainFake, plain.sessionId).reasoningEffort, 'high');
   await plain.promise;
 });
 

@@ -55,7 +55,7 @@ const stallTimeoutSecSchema = z.number().int().min(0).max(7200).optional().descr
 const onApprovalSchema = z.enum(['abort', 'wait']).optional().describe('Policy when DSH emits approval/asked: "abort" (default) fails fast with stopReason="approval_required"; "wait" keeps waiting.');
 const maxStepsSchema = z.number().int().positive().nullable().optional().describe('Hard cap on agent steps (null = unlimited, default null). Exceeding stops cleanly with stopReason="budget_exceeded".');
 const maxOutputTokensSchema = z.number().int().positive().nullable().optional().describe('Hard cap on cumulative output tokens (null = unlimited, default null). Exceeding stops cleanly with stopReason="budget_exceeded".');
-const inlineMaxCharsSchema = z.number().int().min(-1).optional().describe('Inline result char threshold (default 20000; 0 = always offload with heading index; -1 = never offload).');
+const inlineMaxCharsSchema = z.number().int().min(-1).optional().describe('Inline result char threshold (default 50000; 0 = always offload with heading index; -1 = never offload).');
 
 // Session-level configuration: re-reads global config on each dispatch and
 // layers explicit per-session overrides from `dsh_worker_config` on top.
@@ -89,13 +89,13 @@ function buildSessionConfig(base, overrides) {
     hub_auto_start: base.hub_auto_start ?? true,
     hub_idle_shutdown_sec: base.hub_idle_shutdown_sec ?? 300,
     hub_profile: base.hub_profile ?? 'web',
-    hub_boot_timeout_sec: base.hub_boot_timeout_sec ?? 25,
+    hub_boot_timeout_sec: base.hub_boot_timeout_sec ?? 60,
     persistent_sessions: base.persistent_sessions ?? false,
     stall_timeout_sec: base.stall_timeout_sec ?? 180,
     on_approval: base.on_approval ?? 'abort',
     max_steps: base.max_steps ?? null,
     max_output_tokens: base.max_output_tokens ?? null,
-    inline_max_chars: base.inline_max_chars ?? 20000,
+    inline_max_chars: base.inline_max_chars ?? 50000,
     ...safeOverrides,
     // MCP sessions cannot self-authorize or override custom_tiers.
     custom_tiers: normalizeCustomTiers(base.custom_tiers),
@@ -231,7 +231,7 @@ server.registerTool('dsh_worker_config', {
     hub_auto_start: z.boolean().optional().describe('Auto-start a managed headless web hub on demand when no hub is reachable (default true).'),
     hub_idle_shutdown_sec: z.number().int().min(0).max(86400).optional().describe('Idle self-shutdown timeout in seconds for an auto-started managed web hub (default 300; 0 disables).'),
     hub_profile: z.string().min(1).optional().describe('DSH profile passed to `dsh --profile <name> --no-open --port 0` when auto-starting a managed web hub (default "web").'),
-    hub_boot_timeout_sec: z.number().int().min(1).max(120).optional().describe('Boot timeout in seconds when waiting for an auto-started managed web hub (default 25).'),
+    hub_boot_timeout_sec: z.number().int().min(1).max(120).optional().describe('Boot timeout in seconds when waiting for an auto-started managed web hub (default 60).'),
     reset: z.boolean().optional().describe('true = restore all global defaults first; the draft is validated before committing'),
   },
 }, async ({ reset, ...patch }) => {

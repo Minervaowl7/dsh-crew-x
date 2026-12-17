@@ -105,7 +105,6 @@
     "scripts",
     "!scripts/capture-ui.mjs",
     "!scripts/demo-persistent.tape",
-    "agents",
     "commands",
     "codex",
     "agy",

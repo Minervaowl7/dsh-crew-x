@@ -196,7 +196,7 @@ dsh plugin --profile web add dsh-connect-workbuddy
     </td>
     <td width="50%" valign="top">
       <strong>Indexed Char Offload</strong><br />
-      Outputs over <code>inline_max_chars</code> (default <code>20000</code>; <code>0</code> forces offload) automatically save to <code>&lt;cwd&gt;/.dsh-reports/</code>, returning a compact summary, 1-based <code>report_index</code> heading ranges, and <code>tail_summary</code>.
+      Outputs over <code>inline_max_chars</code> (default <code>50000</code>; <code>0</code> forces offload) automatically save to <code>&lt;cwd&gt;/.dsh-reports/</code>, returning a compact summary, 1-based <code>report_index</code> heading ranges, and <code>tail_summary</code>.
     </td>
   </tr>
   <tr>
@@ -222,7 +222,7 @@ dsh plugin --profile web add dsh-connect-workbuddy
 | **Dispatch & Waiting** | Split tools + manual `status` polling | Unified `dsh_swarm_worker` + event-driven `/jobs/wait` & `dsh-watch.mjs` (`< 150`-char wake) |
 | **Model Routing & Probe** | Manual `config.json` edits | Visual provider/model dropdowns, custom IDs, per-row one-click tool-call route probe |
 | **Sandbox & Windows ACL** | Global mode; fails on `Win32 5` | 4-tier per-task permissions + ceiling + `%TEMP%\dsh-crew-worktrees` fallback + `win-spawn.mjs` |
-| **Output Management** | Full raw output inlined to host | Char-threshold offload (`inline_max_chars: 20000`) + 1-based `report_index` + `tail_summary` |
+| **Output Management** | Full raw output inlined to host | Char-threshold offload (`inline_max_chars: 50000`) + 1-based `report_index` + `tail_summary` |
 | **Workspace Concurrency** | Strict single worker per CWD | Self-healing exclusive write lock (5 leak paths closed) + `allow_concurrent_cwd` parallel reads |
 | **Stall & Budget Guards** | Unbounded hangs on stalls/loops | `stall_timeout_sec` (`180s`), `on_approval`, `max_steps`, `max_output_tokens`, bounded 5s `dispose()` |
 
@@ -365,7 +365,7 @@ Exit codes: `0` settled · `1` bad arguments or unreachable Hub · `2` deadline 
 {
   "mode": "auto",                                    // auto | hub
   "default_tier": "flash",                           // flash | pro
-  "default_effort": "max",                           // off | high | max
+  "default_effort": "high",                          // off | high | max
   "persistent_sessions": false,                      // Global opt-in toggle
   "persistent_session_idle_timeout_enabled": true,   // Auto-reap idle sessions
   "persistent_session_idle_timeout_minutes": 30,     // Idle TTL (1–1440 min)
@@ -377,14 +377,16 @@ Exit codes: `0` settled · `1` bad arguments or unreachable Hub · `2` deadline 
   "on_approval": "abort",                            // abort | wait on approval/asked
   "max_steps": null,                                 // Hard step cap (null = unlimited)
   "max_output_tokens": null,                         // Hard output token cap (null = unlimited)
-  "inline_max_chars": 20000,                         // >0 threshold | 0 force offload | -1 never offload
+  "inline_max_chars": 50000,                         // >0 threshold | 0 force offload | -1 never offload
   "hub_target": "auto",                              // auto | desktop | web (where a dispatch looks for a hub)
   "hub_auto_start": true,                            // Allow cold-starting a managed web hub
   "hub_idle_shutdown_sec": 300,                      // Idle self-shutdown for a managed hub (0 disables)
   "hub_profile": "web",                              // dsh --profile <name> --no-open --port 0
-  "hub_boot_timeout_sec": 25                         // Seconds to wait for a managed hub to boot (1–120)
+  "hub_boot_timeout_sec": 60                         // Seconds to wait for a managed hub to boot (1–120)
 }
 ```
+
+> **Tip (unattended long-running tasks):** When dispatching deliberately long-running unattended tasks to DSH, relax all limit parameters (`default_timeout_seconds` / `timeout_seconds` up to `7200`, `stall_timeout_sec: 0` or a large window, `max_steps: null`, `max_output_tokens: null`, etc.) so legitimate long-running work is not aborted early.
 
 #### Hub Routing (`hub_target` & the managed web hub)
 
@@ -394,7 +396,7 @@ Exit codes: `0` settled · `1` bad arguments or unreachable Hub · `2` deadline 
 | `hub_auto_start` | `true` | Permission bit: may a dispatch cold-start a managed `dsh --profile <profile> --no-open --port 0`? While `false`, only an already-running hub is used, and dispatches fail closed with `HUB_UNAVAILABLE` when no hub is reachable (standalone fallback was retired in v0.6.0). |
 | `hub_idle_shutdown_sec` | `300` | Idle seconds before an auto-started managed hub exits, counted only while it has no active waiters, no running jobs and no active persistent sessions. `0` disables idle shutdown. |
 | `hub_profile` | `web` | DSH profile passed to `dsh --profile <name> --no-open --port 0`. Non-empty. |
-| `hub_boot_timeout_sec` | `25` | Seconds to wait for a managed hub to become ready before reporting it unreachable (`retryable`). |
+| `hub_boot_timeout_sec` | `60` | Seconds to wait for a managed hub to become ready before reporting it unreachable (`retryable`). |
 
 - **At most one managed hub per machine**: `hub-boot.lock` serialises concurrent cold-starts (a loser waits on the winner) and `managed-hub.json` records the live `{ pid, url, profile, started_at }`, so a second MCP server discovers it instead of spawning a rival.
 - **Pinned routes**: once resolved, a job and its persistent-session follow-up turns stay on that hub URL. Re-resolution is deliberately skipped — a session never migrates mid-life.

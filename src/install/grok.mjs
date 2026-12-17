@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { migrateLegacyConfigDir, readText } from '../config-store.mjs';
-import { backup, removeTomlSection, ROOT, tomlString } from './shared.mjs';
+import { backup, cleanupLegacyAgents, removeTomlSection, ROOT, tomlString } from './shared.mjs';
 
 // ---------- grok (Grok Build CLI) ----------
 // User MCP config: ~/.grok/config.toml
@@ -19,7 +19,7 @@ import { backup, removeTomlSection, ROOT, tomlString } from './shared.mjs';
 export function grokStatus({ home = homedir() } = {}) {
   const grokTxt = readText(join(home, '.grok', 'config.toml'));
   const grokInstalled = grokTxt.includes('[mcp_servers.dsh-crew]')
-    || existsSync(join(home, '.grok', 'agents', 'ds-flash.md'));
+    || existsSync(join(home, '.grok', 'commands', 'dsh-playbook.md'));
   return { installed: grokInstalled };
 }
 
@@ -44,16 +44,8 @@ export function installGrok({ home = homedir() } = {}) {
   writeFileSync(cfgFile, toml);
   actions.push(`mcp: registered dsh-crew (node ${serverPath}) in ${cfgFile}`);
 
-  // 2. Agent definitions.
-  const agentsDir = join(home, '.grok', 'agents');
-  mkdirSync(agentsDir, { recursive: true });
-  for (const f of ['ds-flash.md', 'ds-pro.md']) {
-    const dest = join(agentsDir, f);
-    const b = backup(dest);
-    if (b) actions.push(`backup: ${b}`);
-    writeFileSync(dest, readFileSync(join(ROOT, 'grok', 'agents', f), 'utf8'));
-    actions.push(`agent: ${dest}`);
-  }
+  // 2. Clean up legacy ds-flash / ds-pro agent definitions from older versions.
+  cleanupLegacyAgents(join(home, '.grok', 'agents'), ['ds-flash.md', 'ds-pro.md'], actions);
 
   // 3. Slash commands (/dsh-config, /dsh-status, /dsh-playbook).
   const commandsDir = join(home, '.grok', 'commands');
@@ -87,14 +79,7 @@ export function uninstallGrok({ home = homedir() } = {}) {
     }
   }
 
-  for (const f of ['ds-flash.md', 'ds-pro.md']) {
-    const p = join(home, '.grok', 'agents', f);
-    if (existsSync(p)) {
-      backup(p);
-      rmSync(p);
-      actions.push(`removed: ${p} (backup kept)`);
-    }
-  }
+  cleanupLegacyAgents(join(home, '.grok', 'agents'), ['ds-flash.md', 'ds-pro.md'], actions);
 
   for (const f of ['dsh-config.md', 'dsh-status.md', 'dsh-playbook.md']) {
     const p = join(home, '.grok', 'commands', f);

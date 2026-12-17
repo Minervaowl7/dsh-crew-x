@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// Generates and verifies the 4 host Playbooks and 8 ds-flash / ds-pro agent files
-// from the Single Source of Truth in templates/hosts.json, templates/playbook.core.md,
-// and templates/agent.core.md.
+// Generates and verifies the 4 host Playbook files
+// from the Single Source of Truth in templates/hosts.json and templates/playbook.core.md.
 //
 // Usage:
-//   node scripts/sync-host-docs.mjs          # write all 12 host files (LF)
+//   node scripts/sync-host-docs.mjs          # write all 4 host playbook files (LF)
 //   node scripts/sync-host-docs.mjs --check  # exit 0 if synced, 1 if any drifted
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -108,8 +107,6 @@ function renderPlaybook(host, playbookCore) {
 
   const body = interpolate(playbookCore, {
     TOOL_PREFIX: host.toolPrefix,
-    FORWARDER_PERSISTENT_CLAUSE: pb.forwarderPersistentClause,
-    PERSISTENT_SESSION_BOUNDS: pb.persistentSessionBounds,
     HUB_CONFIG_HINT: pb.hubConfigHint,
     WATCH_INVOCATION: renderWatchInvocation(host),
     REPORT_DIR_REF: pb.reportDirRef,
@@ -119,113 +116,9 @@ function renderPlaybook(host, playbookCore) {
   return normalizeLf(parts.join('\n\n'));
 }
 
-function parseAgentSections(agentCore) {
-  const coreMarker = '<!-- section:core -->\n';
-  const persistentMarker = '<!-- section:persistent -->\n';
-  const coreStart = agentCore.indexOf(coreMarker);
-  const persistentStart = agentCore.indexOf(persistentMarker);
-  if (coreStart === -1 || persistentStart === -1 || persistentStart <= coreStart) {
-    throw new Error('templates/agent.core.md must define <!-- section:core --> followed by <!-- section:persistent -->');
-  }
-  const core = agentCore.slice(coreStart + coreMarker.length, persistentStart).trim();
-  const persistent = agentCore.slice(persistentStart + persistentMarker.length).trim();
-  return { core, persistent };
-}
-
-function autoNumberSteps(text) {
-  let step = 0;
-  return text.replace(/^\{\{n\}\}\. /gm, () => {
-    step += 1;
-    return `${step}. `;
-  });
-}
-
-function tomlBasicString(value) {
-  return JSON.stringify(String(value));
-}
-
-function tomlMultilineBasicString(value) {
-  if (value.includes('"""') || value.includes('\\')) {
-    throw new Error('TOML multiline basic string cannot contain unescaped backslashes or triple quotes');
-  }
-  return `"""\n${value}\n"""`;
-}
-
-function renderAgentBody(host, tierSpec, sections) {
-  const ag = host.agent;
-  const prefix = host.toolPrefix;
-  const modeSelector = ag.persistentMode
-    ? '\n> **Mode selector.** The numbered rules below are the DEFAULT and they apply to every dispatch, with exactly one exception: when the orchestrator explicitly asks for a *persistent session*, this subagent is deliberately kept alive and reused for that one session (see **Persistent Mode (opt-in)** at the end of this file). Nothing else changes. When in doubt, stay one-shot.\n'
-    : '';
-
-  const forwardingModelStep = ag.includeForwardingModelStep
-    ? `{{n}}. **Forwarding model vs DSH tier**: This forwarder uses the lowest-tier host model (\`${ag.frontmatter.model}\` / \`flash_lite\`) solely for message forwarding. The \`tier\` argument passed to \`${prefix}dsh_swarm_worker\` is fixed to \`"${tierSpec.tier}"\` — the two are independent.\n`
-    : '';
-
-  const persistentSection = ag.persistentMode
-    ? `\n${interpolate(sections.persistent, { TIER: tierSpec.tier })}`
-    : '';
-
-  const renderedCore = interpolate(sections.core, {
-    MODE_SELECTOR: modeSelector,
-    TOOL: `${prefix}dsh_swarm_worker`,
-    TOOL_STATUS: `${prefix}dsh_worker_status`,
-    TOOL_RESULT: `${prefix}dsh_worker_result`,
-    MCP_CONTEXT: ag.mcpContext,
-    FORWARDING_MODEL_STEP: forwardingModelStep,
-    ORCHESTRATOR_PERSISTENT_NOTE: ag.orchestratorPersistentNote,
-    TIER: tierSpec.tier,
-    PERSISTENT_SECTION: persistentSection,
-  });
-
-  return autoNumberSteps(renderedCore).replace(/\n{3,}/g, '\n\n').trim();
-}
-
-function renderAgent(host, tierSpec, sections) {
-  const ag = host.agent;
-  const name = `ds-${tierSpec.tier}`;
-  const description = interpolate(ag.descriptionTemplate, {
-    tier: tierSpec.tier,
-    title: tierSpec.title,
-    claudeFlavor: tierSpec.claudeFlavor,
-    claudeScope: tierSpec.claudeScope,
-  });
-  const body = renderAgentBody(host, tierSpec, sections);
-
-  if (ag.format === 'toml') {
-    const mcp = ag.mcpServer;
-    const argsToml = `[${mcp.args.map(tomlBasicString).join(', ')}]`;
-    const lines = [
-      `# Codex agent role: DeepSeek V4 ${tierSpec.title} worker via DSH.`,
-      '# Install: copy this file to ~/.codex/agents/ (or <project>/.codex/agents/).',
-      '',
-      `name = ${tomlBasicString(name)}`,
-      `description = ${tomlBasicString(description)}`,
-      `model = ${tomlBasicString(ag.model)}`,
-      '',
-      `developer_instructions = ${tomlMultilineBasicString(body)}`,
-      '',
-      `[mcp_servers.${mcp.name}]`,
-      `command = ${tomlBasicString(mcp.command)}`,
-      `args = ${argsToml}`,
-      `default_tools_approval_mode = ${tomlBasicString(mcp.default_tools_approval_mode)}`,
-      `tool_timeout_sec = ${mcp.tool_timeout_sec}`,
-    ];
-    return normalizeLf(lines.join('\n'));
-  }
-
-  const fm = {
-    name,
-    description: ag.quoteDescription ? JSON.stringify(description) : description,
-    ...ag.frontmatter,
-  };
-  return normalizeLf(`${renderYamlFrontmatter(fm)}\n\n${body}`);
-}
-
 export function buildExpectedFiles() {
   const manifest = JSON.parse(readLf(join(TEMPLATES_DIR, 'hosts.json')));
   const playbookCore = readLf(join(TEMPLATES_DIR, 'playbook.core.md'));
-  const agentSections = parseAgentSections(readLf(join(TEMPLATES_DIR, 'agent.core.md')));
 
   const outputs = [];
   for (const host of Object.values(manifest.hosts)) {
@@ -233,12 +126,6 @@ export function buildExpectedFiles() {
       relPath: host.playbook.path,
       content: renderPlaybook(host, playbookCore),
     });
-    for (const tierSpec of Object.values(manifest.tiers)) {
-      outputs.push({
-        relPath: host.agent.paths[tierSpec.tier],
-        content: renderAgent(host, tierSpec, agentSections),
-      });
-    }
   }
   return outputs;
 }

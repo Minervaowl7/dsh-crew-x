@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Execution mode is `auto | hub` only**: `ExecutionMode` (client types and the `dsh_worker_config` schema) drops `'standalone'`, the settings `RuntimeHubCard` exposes only `auto` / `hub`, and legacy `mode: "standalone"` in `config.json` is normalized to `auto` on read and write. External CLI workers (`worker: "agy"` / `"grok"`) still need no Hub.
 - **Managed Headless Web Hub fails closed**: `mode: "auto"` no longer degrades to standalone. When no DSH Hub is reachable and `hub_auto_start` is off, DSH model-route dispatches fail closed with `HUB_UNAVAILABLE` (persistent dispatches report `PERSISTENT_STANDALONE_UNSUPPORTED` when the Hub is unreachable). Host config docs, playbooks, `.env.example`, `README.md`, and `README.zh.md` were updated accordingly.
 
+### 🧹 Direct-MCP Dispatch & Updated Factory Defaults
+
+- **Updated `GLOBAL_CONFIG_DEFAULTS`** (`src/config-store.mjs`): `default_effort` defaults to `'high'` (was `'max'`), `inline_max_chars` to `50000` (was `20000`), `hub_boot_timeout_sec` to `60` (was `25`), `vision_provider` to `'off'` (was `'claude-code'`), `vision_model` to `''` (was `'haiku'`), and `imagegen_provider` to `'off'` (was `'codex'`), with matching fallbacks across `src/server.mjs`, `src/result-offload.mjs`, `src/hub/one-shot-runner.mjs`, `src/hub-client.mjs`, `src/hub-launcher.mjs`, `src/multimodal.mjs`, and `src/client/components/MultimodalCard.tsx`.
+- **Retired `ds-flash` / `ds-pro` forwarding agents**: removed `templates/agent.core.md` and the 8 generated forwarding agent files across Claude Code, Antigravity, Codex, and Grok. `scripts/sync-host-docs.mjs` now generates and `--check`s only the 4 host playbooks (`templates/playbook.core.md` + `templates/hosts.json`), which document direct MCP calling for both main agents and subagents and require calling `dsh_worker_cancel` on unsettled `job_id`s before abandoning, re-dispatching, or deleting a worktree.
+- **Installer cleanup & status detection** (`src/install/*.mjs`): installers no longer write `ds-flash` / `ds-pro` agent files, detect installed state via MCP config / Playbook, and automatically back up and remove legacy `ds-flash` / `ds-pro` files on both reinstall and uninstall across all 4 hosts.
+
 ---
 
 ## [0.5.0] - 2026-12-14
