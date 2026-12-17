@@ -6,11 +6,12 @@
 import { GLOBAL_CONFIG_DEFAULTS, readGlobalConfig } from './config-store.mjs';
 import { pluginEnv } from './plugin-env.mjs';
 import { isPidAlive, normalizeLoopbackHubUrl, readHubDiscovery, readManagedHubDiscovery } from './hub-discovery.mjs';
-import { ensureManagedWebHub } from './hub-launcher.mjs';
+import { ensureManagedWebHub, redactLogText } from './hub-launcher.mjs';
 
 /** @typedef {import('./types.d.ts').GlobalConfig} GlobalConfig */
 /** @typedef {import('./types.d.ts').HubDiscoveryEntry} HubDiscoveryEntry */
 /** @typedef {import('./types.d.ts').HubRouteInfo} HubRouteInfo */
+/** @typedef {import('./types.d.ts').HubProbeDiagnostic} HubProbeDiagnostic */
 /** @typedef {import('./types.d.ts').DispatchSpec} DispatchSpec */
 /** @typedef {import('./types.d.ts').JobView} JobView */
 
@@ -26,6 +27,11 @@ const NEGATIVE_PROBE_TTL_MS = 1_000;
 // making a genuinely absent hub feel slow (a closed port answers at once).
 const PING_TIMEOUT_MS = 2_000;
 const PING_RETRY_DELAY_MS = 250;
+
+// Diagnostics are a side channel for the LAST probe round. They are bounded so
+// a long-lived MCP server cannot accumulate unbounded error text, and every
+// target/detail is redacted before it can be surfaced to a caller.
+const MAX_PROBE_DIAGNOSTICS = 20;
 
 // Bounded backoff for an IDEMPOTENT GET that hit a transient transport error.
 const GET_RETRY_DELAYS_MS = [250, 750, 1_500];
@@ -89,6 +95,62 @@ function isConnRefused(err) {
   if (err.code === 'ECONNREFUSED' || err.cause?.code === 'ECONNREFUSED') return true;
   const agg = err.cause?.errors;
   return Array.isArray(agg) && agg.length > 0 && agg.every((e) => e?.code === 'ECONNREFUSED');
+}
+
+/** Stable reason labels for non-200 `/ping` answers. */
+function httpProbeErrorReason(status) {
+  if (status === 401) return 'unauthorized';
+  if (status === 403) return 'forbidden';
+  if (status === 404) return 'not_found';
+  return 'http_error';
+}
+
+/**
+ * Redact a diagnostic detail: the launcher's token redaction first, then the
+ * bare `Bearer <token>` and URL-userinfo forms that redactLogText does not
+ * cover. Nothing returned by `getLastProbeDiagnostics()` may carry a secret.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+function redactProbeText(value) {
+  return redactLogText(String(value ?? ''))
+    .replace(/\b(Bearer)\s+[^\s"'<>`]+/gi, '$1 <redacted>')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1<redacted>@')
+    .replace(/([?&](?:token|access_token|api_key|key|secret|auth)=)[^\s"'<>`&]+/gi, '$1<redacted>');
+}
+
+/**
+ * Build a diagnostic URL. A parseable URL is stripped of credentials/query by
+ * `redactHubUrl`; an unparseable one still goes through the text redactor so
+ * embeds such as `?token=` or `Bearer` never escape.
+ *
+ * @param {unknown} url
+ * @returns {string|null}
+ */
+function redactProbeUrl(url) {
+  const redacted = redactHubUrl(url);
+  if (redacted !== null) return redacted;
+  if (typeof url === 'string' && url.trim() !== '') return redactProbeText(url.trim());
+  return null;
+}
+
+/**
+ * Pick human-readable failure text. Error/message from a JSON body wins over
+ * the raw body prefix; `fallback` covers an empty response.
+ *
+ * @param {any} body
+ * @param {string} raw
+ * @param {unknown} [fallback]
+ * @returns {string}
+ */
+function probeErrorDetail(body, raw, fallback = '') {
+  if (body && typeof body === 'object') {
+    if (body.error !== undefined && body.error !== null) return String(body.error);
+    if (body.message !== undefined && body.message !== null) return String(body.message);
+  }
+  if (typeof raw === 'string' && raw.slice(0, 200) !== '') return raw.slice(0, 200);
+  return String(fallback ?? '');
 }
 
 /**
@@ -271,10 +333,31 @@ export function createHubClient({
   let inFlightProbe = null;
   let stateEpoch = 0;
   let probeSeq = 0;
+  /** @type {HubProbeDiagnostic[]} */
+  let lastProbeDiagnostics = [];
 
   const safeRead = (fn) => {
     try { return fn(); } catch { return null; }
   };
+
+  /** @param {HubProbeDiagnostic} diagnostic */
+  const recordProbeDiagnostic = (diagnostic) => {
+    const rawStatus = diagnostic.status;
+    const status = rawStatus === null || rawStatus === undefined
+      ? null
+      : (Number.isFinite(Number(rawStatus)) ? Number(rawStatus) : null);
+    lastProbeDiagnostics.push({
+      url: redactProbeUrl(diagnostic.url),
+      status,
+      reason: String(diagnostic.reason),
+      detail: redactProbeText(diagnostic.detail),
+    });
+    if (lastProbeDiagnostics.length > MAX_PROBE_DIAGNOSTICS) {
+      lastProbeDiagnostics = lastProbeDiagnostics.slice(-MAX_PROBE_DIAGNOSTICS);
+    }
+  };
+  const clearProbeDiagnostics = () => { lastProbeDiagnostics = []; };
+  const getLastProbeDiagnostics = () => lastProbeDiagnostics.map((d) => ({ ...d }));
 
   const getCandidates = () => resolveHubCandidates({
     env,
@@ -285,8 +368,42 @@ export function createHubClient({
   /** One `/ping` round trip. Never retried — the policy lives in the caller. */
   const pingOnce = async (base) => {
     const res = await fetchImpl(`${base}${HUB_PING_PATH}`, { signal: AbortSignal.timeout(PING_TIMEOUT_MS) });
-    const body = await res.json();
-    return { res, body };
+    // A non-JSON 401/403/404/5xx is a REAL hub answer: it must keep its HTTP
+    // status instead of surfacing as a SyntaxError with the status thrown away.
+    let raw = '';
+    let body = null;
+    let parseError = null;
+    let haveRaw = false;
+    if (typeof res?.text === 'function') {
+      try {
+        const text = await res.text();
+        raw = typeof text === 'string' ? text : String(text ?? '');
+        haveRaw = true;
+      } catch (err) {
+        parseError = err;
+      }
+    } else if (typeof res?.json === 'function') {
+      try {
+        body = await res.json();
+        raw = body === undefined || body === null ? '' : JSON.stringify(body);
+        haveRaw = true;
+      } catch (err) {
+        parseError = err;
+      }
+    }
+    if (haveRaw && parseError === null) {
+      if (raw.trim() === '') {
+        body = null;
+      } else {
+        try {
+          body = JSON.parse(raw);
+        } catch (err) {
+          parseError = err;
+          body = null;
+        }
+      }
+    }
+    return { res, body, raw, parseError };
   };
 
   /**
@@ -297,19 +414,23 @@ export function createHubClient({
    * every offline probe and push `mode: "auto"` users past their patience
    * before the unavailable-hub refusal or managed auto-start even starts.
    *
-   * @returns {Promise<{res: Response, body: any}|null>} null when the base did
-   *   not answer at all (refused port, exhausted retry, unreadable body).
+   * On final failure the answer still carries the transport `error` so
+   * `probeBaseInfo` can record a diagnostic instead of losing the reason.
+   *
+   * @returns {Promise<{res: Response|null, body: any, raw: string,
+   *   parseError: any, error?: any}>}
    */
   const pingWithRetry = async (base) => {
+    const failed = (error) => ({ res: null, body: null, raw: '', parseError: null, error });
     try {
       return await pingOnce(base);
     } catch (err) {
-      if (isConnRefused(err) || !isTransientTransportError(err)) return null;
+      if (isConnRefused(err) || !isTransientTransportError(err)) return failed(err);
       await sleep(PING_RETRY_DELAY_MS);
       try {
         return await pingOnce(base);
-      } catch {
-        return null;
+      } catch (retryErr) {
+        return failed(retryErr);
       }
     }
   };
@@ -328,9 +449,50 @@ export function createHubClient({
     const baseUrl = stripTrailingSlash(base);
     if (baseUrl === '') return null;
     const answer = await pingWithRetry(baseUrl);
-    if (!answer) return null;
-    const { res, body } = answer;
-    if (!res?.ok || body?.service !== 'dsh-crew-hub') return null;
+    if (!answer.res) {
+      const err = answer.error ?? new Error('hub probe failed');
+      recordProbeDiagnostic({
+        url: baseUrl,
+        status: null,
+        reason: isConnRefused(err) ? 'connection_refused' : 'transport_error',
+        detail: err?.message ?? String(err),
+      });
+      return null;
+    }
+    const { res, body, raw, parseError } = answer;
+    const rawStatus = Number(res.status);
+    const hasStatus = Number.isFinite(rawStatus) && rawStatus > 0;
+    const status = hasStatus ? rawStatus : 200;
+    if (!res?.ok || (hasStatus && rawStatus !== 200)) {
+      recordProbeDiagnostic({
+        url: baseUrl,
+        status,
+        reason: httpProbeErrorReason(status),
+        detail: probeErrorDetail(body, raw ?? ''),
+      });
+      return null;
+    }
+    if (parseError || body?.service !== 'dsh-crew-hub') {
+      recordProbeDiagnostic({
+        url: baseUrl,
+        status,
+        reason: parseError ? 'invalid_json' : 'non_hub_service',
+        detail: probeErrorDetail(body, raw ?? '', parseError?.message ?? ''),
+      });
+      return null;
+    }
+    if (body?.draining) {
+      recordProbeDiagnostic({
+        url: baseUrl,
+        status,
+        reason: 'draining',
+        detail: 'hub is draining (shutting down)',
+      });
+    } else {
+      // A healthy non-draining answer is positive evidence: discard whatever
+      // earlier candidates/rounds failed before it.
+      clearProbeDiagnostics();
+    }
     return {
       ok: true,
       url: baseUrl,
@@ -390,12 +552,14 @@ export function createHubClient({
     const entry = { candidatesKey, startedEpoch: epochAtStart, promise: null };
 
     const runProbe = async () => {
+      clearProbeDiagnostics();
       for (const candidate of candidates) {
         if (await pingBase(candidate)) {
           if (stateEpoch === epochAtStart && probeSeq === seqAtStart) {
             activeBase = candidate;
             lastProbe = { at: Date.now(), ok: true, base: candidate, candidatesKey };
           }
+          clearProbeDiagnostics();
           return true;
         }
       }
@@ -762,6 +926,9 @@ export function createHubClient({
       : null;
 
     const candidates = resolveHubCandidates({ env: effectiveEnv, config: cfg, discovery: disc });
+    // Diagnostics describe THIS resolution round only. Old failures from a
+    // previous caller must never be mixed into the next refusal/answer.
+    clearProbeDiagnostics();
 
     /** The managed hub's own record, but only while its owner is alive. */
     const managedRecordUrl = () => {
@@ -778,18 +945,45 @@ export function createHubClient({
      * crash (and, in `mode: "hub"`, with the wrong refusal code).
      */
     const launch = async () => {
-      if (!(allowAutoStart && autoStart)) return null;
+      if (!(allowAutoStart && autoStart)) {
+        if (lastProbeDiagnostics.length === 0) {
+          recordProbeDiagnostic({
+            url: null,
+            status: null,
+            reason: autoStart ? 'no_managed_hub_record' : 'auto_start_disabled',
+            detail: autoStart
+              ? 'no live managed web hub record found and auto-start is not permitted for this call'
+              : 'hub_auto_start is disabled and no reachable hub was found',
+          });
+        }
+        return null;
+      }
       try {
         const launched = await ensureManaged({ profile, bootTimeoutSec, idleShutdownSec, env: effectiveEnv });
         const url = stripTrailingSlash(launched?.url);
-        if (url === '') return null;
+        if (url === '') {
+          recordProbeDiagnostic({
+            url: null,
+            status: null,
+            reason: 'auto_start_failed',
+            detail: 'managed hub launch returned no URL',
+          });
+          return null;
+        }
+        clearProbeDiagnostics();
         return {
           url,
           kind: launched.kind ?? 'web-managed',
           managed: true,
           reused: Boolean(launched.reused),
         };
-      } catch {
+      } catch (err) {
+        recordProbeDiagnostic({
+          url: null,
+          status: Number.isFinite(Number(err?.status)) ? Number(err.status) : null,
+          reason: 'auto_start_failed',
+          detail: err?.message ?? String(err),
+        });
         return null;
       }
     };
@@ -799,7 +993,17 @@ export function createHubClient({
       // `hub_target: 'desktop'` asked for.
       for (const candidate of candidates) {
         const info = await probeBaseInfo(candidate);
-        if (info?.ok && !info.draining && !info.managed) {
+        if (info?.ok && info.managed) {
+          recordProbeDiagnostic({
+            url: candidate,
+            status: 200,
+            reason: 'managed_hub_rejected',
+            detail: 'desktop target requires a non-managed hub',
+          });
+          continue;
+        }
+        if (info?.ok && !info.draining) {
+          clearProbeDiagnostics();
           return { url: candidate, kind: info.kind ?? 'desktop', managed: false };
         }
       }
@@ -812,6 +1016,7 @@ export function createHubClient({
       if (explicitEnvUrl) {
         const info = await probeBaseInfo(explicitEnvUrl);
         if (info?.ok && !info.draining) {
+          clearProbeDiagnostics();
           return {
             url: explicitEnvUrl,
             kind: info.managed ? 'web-managed' : 'web-manual',
@@ -823,7 +1028,10 @@ export function createHubClient({
       const discUrl = managedRecordUrl();
       if (discUrl) {
         const info = await probeBaseInfo(discUrl);
-        if (info?.ok && !info.draining) return { url: discUrl, kind: 'web-managed', managed: true };
+        if (info?.ok && !info.draining) {
+          clearProbeDiagnostics();
+          return { url: discUrl, kind: 'web-managed', managed: true };
+        }
       }
       return launch();
     }
@@ -834,6 +1042,7 @@ export function createHubClient({
       probedUrls.add(candidate);
       const info = await probeBaseInfo(candidate);
       if (info?.ok && !info.draining) {
+        clearProbeDiagnostics();
         return {
           url: candidate,
           kind: info.kind ?? (info.managed ? 'web-managed' : 'desktop'),
@@ -850,7 +1059,10 @@ export function createHubClient({
     const discUrl = managedRecordUrl();
     if (discUrl && !probedUrls.has(discUrl)) {
       const info = await probeBaseInfo(discUrl);
-      if (info?.ok && !info.draining) return { url: discUrl, kind: 'web-managed', managed: true };
+      if (info?.ok && !info.draining) {
+        clearProbeDiagnostics();
+        return { url: discUrl, kind: 'web-managed', managed: true };
+      }
     }
 
     return launch();
@@ -863,6 +1075,7 @@ export function createHubClient({
     activeBase = null;
     lastProbe = { at: 0, ok: false, base: null, candidatesKey: null };
     inFlightProbe = null;
+    clearProbeDiagnostics();
   };
 
   return {
@@ -874,6 +1087,7 @@ export function createHubClient({
     probeBaseInfo,
     pingBase,
     resolveHubTarget,
+    getLastProbeDiagnostics,
     /** Instance-bound draining retry: resets THIS client's cached base. */
     withDrainingRetry: (resolveTarget, fn) => withDrainingRetryUsing(resetHubClientState, resolveTarget, fn),
   };
@@ -889,4 +1103,5 @@ export const {
   probeBaseInfo,
   pingBase,
   resolveHubTarget,
+  getLastProbeDiagnostics,
 } = defaultClient;

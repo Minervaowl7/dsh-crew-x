@@ -4,7 +4,7 @@
 
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { hub } from '../hub-client.mjs';
+import { hub, getLastProbeDiagnostics } from '../hub-client.mjs';
 import { waitJob, getJob, jobView } from '../jobs.mjs';
 import { startCliJob } from '../cli-workers.mjs';
 import { resolveProfile } from '../worker-profiles.mjs';
@@ -31,7 +31,7 @@ import {
   listKnownTiers,
   resolveTierBinding,
 } from '../tier-binding.mjs';
-import { redactHubUrl } from './hub-router.mjs';
+import { redactHubUrl, isHubJobNotFound } from './hub-router.mjs';
 
 /** @typedef {import('../types.d.ts').DispatchSpec} DispatchSpec */
 /** @typedef {import('../types.d.ts').GlobalConfig} GlobalConfig */
@@ -368,8 +368,13 @@ export function createSwarmDispatcher({
         // structured guidance instead of silently falling back to a local
         // runtime. External CLI workers (worker: "agy" | "grok") take the
         // cli path above and never reach here.
+        const diagnostics = getLastProbeDiagnostics();
         if (persistentMode) {
-          return codedRefusal(PERSISTENT_STANDALONE_UNSUPPORTED, 'PERSISTENT_STANDALONE_UNSUPPORTED');
+          return codedRefusal(
+            PERSISTENT_STANDALONE_UNSUPPORTED,
+            'PERSISTENT_STANDALONE_UNSUPPORTED',
+            diagnostics.length > 0 ? { hub_diagnostics: diagnostics } : {},
+          );
         }
         const guidanceMsg = 'DSH worker dispatch needs a Hub, but no DSH hub is reachable. Start DSH Desktop or a DSH Web Hub and retry; OR enable hub_auto_start: true (with hub_target: "auto" or "web") via dsh_worker_config so the next dispatch may auto-start a Managed Web Hub; OR dispatch a CLI worker with worker: "agy" or "grok", which needs no Hub.';
         return {
@@ -377,6 +382,7 @@ export function createSwarmDispatcher({
             mode: sessionConfig.mode,
             hub_target: sessionConfig.hub_target,
             hub_auto_start: sessionConfig.hub_auto_start,
+            ...(diagnostics.length > 0 ? { hub_diagnostics: diagnostics } : {}),
           }),
           isError: true,
         };
@@ -456,7 +462,7 @@ export function createSwarmDispatcher({
       };
     };
 
-    const hubFields = (hubInfo = activeHub) => (hubInfo
+    const hubFields = (hubInfo) => (hubInfo
       ? { hub_target: hubInfo.kind ?? null, hub_url: redactHubUrl(hubInfo.url) }
       : {});
 
@@ -471,6 +477,8 @@ export function createSwarmDispatcher({
       let spawned;
       let turnSessionId = sessionId;
       let keepLockUntilSettled = false;
+      let usedClient = targetClient;
+      let usedHub = activeHub;
       const turnTimeoutMs = persistentTurnWatchdogMs(item.timeout);
       try {
         const base = hubPayload(item, { persistent: sessionId === null });
@@ -480,25 +488,36 @@ export function createSwarmDispatcher({
           ...(turnTimeoutMs === undefined ? {} : { turnTimeoutMs }),
         };
         if (sessionId !== null && item.presetExplicit === null) delete dispatch.preset;
-        spawned = sessionId !== null
-          ? await targetClient.sessionTurn(sessionId, dispatch)
-          : await runWithFreshTarget((client) => client.spawn(dispatch));
+        if (sessionId !== null) {
+          spawned = await targetClient.sessionTurn(sessionId, dispatch);
+        } else {
+          const accepted = await runWithFreshTarget(async (client, hubInfo) => ({
+            spawned: await client.spawn(dispatch),
+            client,
+            hubInfo,
+          }));
+          spawned = accepted.spawned;
+          usedClient = accepted.client;
+          usedHub = accepted.hubInfo;
+        }
         turnSessionId = spawned?.sessionId ?? spawned?.session_id ?? turnSessionId;
-        if (turnSessionId) hubRouter.recordSessionRoute(turnSessionId, activeHub);
+        if (turnSessionId) hubRouter.recordSessionRoute(turnSessionId, usedHub);
         if (!spawned?.id) {
           return { refusal: text({ error: 'the hub accepted the persistent dispatch but returned no job id', code: 'SESSION_RESUME_FAILED', session_id: turnSessionId }) };
         }
-        hubRouter.registerHubJob(item, spawned, activeHub);
-        const got = await targetClient.get(spawned.id, item.timeout);
+        hubRouter.registerHubJob(item, spawned, usedHub);
+        const got = await usedClient.get(spawned.id, item.timeout);
         hubRouter.attachOrigin(got, spawned.id);
         if (!Object.hasOwn(got, 'result') && Object.hasOwn(spawned, 'result')) got.result = spawned.result;
         if (got.status === 'running') keepLockUntilSettled = true;
-        return { view: got, sessionId: turnSessionId };
+        return { view: got, sessionId: turnSessionId, hubInfo: usedHub };
       } catch (err) {
         if (spawned?.id) {
           try {
-            if ((await targetClient.get(spawned.id, 0)).status === 'running') keepLockUntilSettled = true;
-          } catch { keepLockUntilSettled = true; }
+            if ((await usedClient.get(spawned.id, 0)).status === 'running') keepLockUntilSettled = true;
+          } catch (probeErr) {
+            if (!isHubJobNotFound(probeErr)) keepLockUntilSettled = true;
+          }
         }
         const code = typeof err?.code === 'string' && /^(SESSION_|INVALID_PERSISTENT|MODEL_NOT_ALLOWED)/.test(err.code) ? err.code : null;
         if (code !== null) return { refusal: text({ error: err.message, code, session_id: turnSessionId }) };
@@ -520,20 +539,34 @@ export function createSwarmDispatcher({
       let keepLockUntilSettled = false;
       if (item.backend === 'hub') {
         let spawned;
+        let usedClient;
+        let usedHub;
         try {
-          spawned = await runWithFreshTarget((client) => client.spawn(hubPayload(item)));
+          const accepted = await runWithFreshTarget(async (client, hubInfo) => ({
+            spawned: await client.spawn(hubPayload(item)),
+            client,
+            hubInfo,
+          }));
+          spawned = accepted.spawned;
+          usedClient = accepted.client;
+          usedHub = accepted.hubInfo;
           if (!spawned?.id) return { refusal: text({ error: 'the hub accepted the dispatch but returned no job id', code: 'DISPATCH_NO_JOB_ID' }) };
-          hubRouter.registerHubJob(item, spawned, activeHub);
-          const got = await targetClient.get(spawned.id, item.timeout);
+          hubRouter.registerHubJob(item, spawned, usedHub);
+          const got = await usedClient.get(spawned.id, item.timeout);
           if (!Object.hasOwn(got, 'result') && Object.hasOwn(spawned, 'result')) got.result = spawned.result;
           hubRouter.attachOrigin(got, spawned.id);
           if (got.status === 'running') keepLockUntilSettled = true;
-          return { view: got };
+          return { view: got, hubInfo: usedHub };
         } catch (err) {
           if (spawned?.id) {
             try {
-              if ((await targetClient.get(spawned.id, 0)).status === 'running') keepLockUntilSettled = true;
-            } catch { /* no confirmed running holder: release below */ }
+              if ((await usedClient.get(spawned.id, 0)).status === 'running') keepLockUntilSettled = true;
+            } catch (probeErr) {
+              // Only a positive "this job does not exist" proves there is no
+              // live holder left. A 5xx, timeout or cut socket proves nothing:
+              // keep the cwd locked so no second writer can enter the repo.
+              if (!isHubJobNotFound(probeErr)) keepLockUntilSettled = true;
+            }
           }
           if (err?.code === 'MODEL_NOT_ALLOWED') return { refusal: text(bindingRefusal(item.binding, readGlobalConfig(), { tier: item.tier })) };
           throw err;
@@ -562,45 +595,51 @@ export function createSwarmDispatcher({
       if (withSession.status === 'running') {
         return text({
           ...withSession,
-          ...hubFields(),
+          ...hubFields(res.hubInfo),
           note: `still running after ${prepared[0].timeout}s; fetch dsh_worker_result, then continue this session with session_id`,
         });
       }
-      return text({ ...finalizeWorkerResult(withSession, resultOptions(prepared[0])), ...hubFields() });
+      return text({ ...finalizeWorkerResult(withSession, resultOptions(prepared[0])), ...hubFields(res.hubInfo) });
     }
 
     const enqueueSingle = async (item) => {
       if (item.backend !== 'hub') {
         const job = await startLocalJob(item);
-        return jobView(job);
+        return { view: jobView(job), hubInfo: null };
       }
-      const spawned = await runWithFreshTarget((client) => client.spawn(hubPayload(item)));
+      const accepted = await runWithFreshTarget(async (client, hubInfo) => ({
+        spawned: await client.spawn(hubPayload(item)),
+        hubInfo,
+      }));
+      const spawned = accepted.spawned;
+      const hubInfo = accepted.hubInfo;
       if (!spawned?.id) {
         hubRouter.releaseLocksForNoJobId(item);
         throw Object.assign(new Error('the hub accepted the dispatch but returned no job id'), { code: 'DISPATCH_NO_JOB_ID' });
       }
-      return hubRouter.registerHubJob(item, spawned, activeHub);
+      return { view: hubRouter.registerHubJob(item, spawned, hubInfo), hubInfo };
     };
 
     if (!batch && !wait) {
-      let view;
+      let queued;
       try {
-        view = await enqueueSingle(prepared[0]);
+        queued = await enqueueSingle(prepared[0]);
       } catch (err) {
         releaseItemLock(prepared[0]);
         if (err instanceof CwdLockError) return text({ error: err.message, rejected_by: 'cwd-lock', holder: err.holder });
         return text({ error: err?.message ?? String(err), ...(err?.code ? { code: err.code } : {}) });
       }
+      const view = queued.view;
       const ids = [view.id];
       const payload = {
         ok: true,
         jobs: [view],
         job_ids: ids,
-        watch_cmd: buildWatchCommand(watchScript, ids, prepared[0].backend === 'hub' ? activeHub?.url : undefined),
+        watch_cmd: buildWatchCommand(watchScript, ids, prepared[0].backend === 'hub' ? queued.hubInfo?.url : undefined),
         id: view.id,
         job: view,
       };
-      return text(prepared[0].backend === 'hub' ? { ...payload, ...hubFields() } : payload);
+      return text(prepared[0].backend === 'hub' ? { ...payload, ...hubFields(queued.hubInfo) } : payload);
     }
 
     if (!batch) {
@@ -610,7 +649,7 @@ export function createSwarmDispatcher({
       let job = res.view;
       if (job.status === 'running') {
         const payload = { ...job, note: `still running after ${item.timeout}s; fetch dsh_worker_result` };
-        return text(item.backend === 'hub' ? { ...payload, ...hubFields() } : payload);
+        return text(item.backend === 'hub' ? { ...payload, ...hubFields(res.hubInfo) } : payload);
       }
       sessionConfig = getSessionConfig();
       if (job.status === 'failed' && sessionConfig.escalate_on_failure && !item.worker
@@ -644,25 +683,32 @@ export function createSwarmDispatcher({
         job = res.view;
         if (job.status === 'running') {
           const payload = { ...job, escalated: true, note: `escalated to pro, still running after ${item.timeout}s; fetch dsh_worker_result` };
-          return text(item.backend === 'hub' ? { ...payload, ...hubFields() } : payload);
+          return text(item.backend === 'hub' ? { ...payload, ...hubFields(res.hubInfo) } : payload);
         }
         const escalated = finalizeWorkerResult({ ...job, escalated: true, flash_failure: String(firstError).slice(0, 200) }, resultOptions(proItem));
-        return text(item.backend === 'hub' ? { ...escalated, ...hubFields() } : escalated);
+        return text(item.backend === 'hub' ? { ...escalated, ...hubFields(res.hubInfo) } : escalated);
       }
       const done = finalizeWorkerResult(job, resultOptions(item));
-      return text(item.backend === 'hub' ? { ...done, ...hubFields() } : done);
+      return text(item.backend === 'hub' ? { ...done, ...hubFields(res.hubInfo) } : done);
     }
 
     const allHub = prepared.every((item) => item.backend === 'hub');
     let started;
+    /** @type {any} */
+    let batchClient = null;
+    /** @type {any} */
+    let batchHub = null;
     if (allHub) {
       try {
-        started = await runWithFreshTarget(async (client) => {
+        const accepted = await runWithFreshTarget(async (client, hubInfo) => {
           const views = prepared.length === 1
             ? [await client.spawn(hubPayload(prepared[0]))]
             : await client.spawnBatch(prepared.map((item) => hubPayload(item)));
-          return views;
+          return { views, client, hubInfo };
         });
+        started = accepted.views;
+        batchClient = accepted.client;
+        batchHub = accepted.hubInfo;
         if (!Array.isArray(started) || started.length !== prepared.length || started.some((view) => !view?.id)) {
           releaseAllLocks();
           return text({ error: 'the hub accepted the batch but returned an incomplete job list', code: 'DISPATCH_NO_JOB_ID' });
@@ -672,12 +718,15 @@ export function createSwarmDispatcher({
         if (err?.code) return text({ error: err.message, code: err.code });
         throw err;
       }
-      started = started.map((view, index) => hubRouter.registerHubJob(prepared[index], view, activeHub));
+      started = started.map((view, index) => hubRouter.registerHubJob(prepared[index], view, batchHub));
     } else {
       started = await Promise.all(prepared.map(async (item) => {
         try {
           if (item.backend === 'hub') {
-            const spawned = await runWithFreshTarget((client) => client.spawn(hubPayload(item)));
+            const { spawned, itemHub } = await runWithFreshTarget(async (client, hubInfo) => ({
+              spawned: await client.spawn(hubPayload(item)),
+              itemHub: hubInfo,
+            }));
             if (!spawned?.id) {
               hubRouter.releaseLocksForNoJobId(item);
               return {
@@ -686,7 +735,7 @@ export function createSwarmDispatcher({
                 cwd: item.workDir,
               };
             }
-            return hubRouter.registerHubJob(item, spawned, activeHub);
+            return hubRouter.registerHubJob(item, spawned, itemHub);
           }
           const job = await startLocalJob(item);
           return jobView(job);
@@ -699,7 +748,7 @@ export function createSwarmDispatcher({
     }
 
     const ids = started.map((view) => view?.id).filter((id) => typeof id === 'string' && id !== '');
-    const sharedHubUrl = prepared.every((item) => item.backend === 'hub') && activeHub ? activeHub.url : null;
+    const sharedHubUrl = allHub && batchHub ? batchHub.url : null;
     if (!wait) {
       const payload = {
         ok: true,
@@ -708,7 +757,7 @@ export function createSwarmDispatcher({
         watch_cmd: buildWatchCommand(watchScript, ids, sharedHubUrl),
         ...(started.length === 1 ? { id: started[0]?.id, job: started[0] } : {}),
       };
-      return text(activeHub ? { ...payload, ...hubFields() } : payload);
+      return text(allHub && batchHub ? { ...payload, ...hubFields(batchHub) } : payload);
     }
 
     if (allHub) {
@@ -720,8 +769,11 @@ export function createSwarmDispatcher({
           if (!view || view.status !== 'running') releaseItemLock(item);
         }
       };
+      // Bind the waiter to the hub that ACTUALLY accepted this batch (the last
+      // target handed to the retry callback), never to whichever hub the shared
+      // `activeHub` happens to name after another concurrent dispatch rebinds.
+      const waitClient = batchClient ?? (batchHub ? hub.forBase(batchHub.url) : hub);
       try {
-        const waitClient = activeHub ? hub.forBase(activeHub.url) : hub;
         while ([...latest.values()].some((view) => view.status === 'running') && Date.now() < deadline) {
           const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
           const sliceSec = Math.max(1, Math.min(MAX_POLL_SLICE_SECONDS, remaining));
@@ -736,19 +788,36 @@ export function createSwarmDispatcher({
           releaseSettled();
         }
       } catch (err) {
-        await hubRouter.reconcileAllHubWait({ ids, latest, activeHub, releaseSettled });
+        await hubRouter.reconcileAllHubWait({ ids, latest, activeHub: batchHub, releaseSettled });
         throw err;
       }
       releaseSettled();
+      // /jobs/wait is allowed to send settled job views WITHOUT their result
+      // body. Backfill those missing bodies from the SAME hub that settled
+      // them, concurrently. A failed single backfill (404/5xx/network) must
+      // not fail the whole batch: keep the already-settled view as-is.
+      const missingResult = [...latest.entries()].filter(([, view]) => (
+        view && view.status !== 'running' && !Object.hasOwn(view, 'result')
+      ));
+      if (missingResult.length > 0) {
+        await Promise.all(missingResult.map(async ([id]) => {
+          try {
+            const refetched = await waitClient.get(id, 0);
+            if (refetched && refetched.status !== 'running') {
+              latest.set(id, hubRouter.attachOrigin(refetched, id));
+            }
+          } catch {
+            // Keep the original settled view; another item's backfill is independent.
+          }
+        }));
+      }
       const results = prepared.map((item, index) => {
         const view = latest.get(started[index].id) ?? { id: started[index].id, status: 'failed', error: 'job is no longer known to the hub' };
         return view.status === 'running'
           ? { ...view, note: `still running after the batch deadline; fetch dsh_worker_result` }
           : finalizeWorkerResult(view, resultOptions(item));
       });
-      return text(activeHub
-        ? { ok: true, results, job_ids: ids, ...hubFields() }
-        : { ok: true, results, job_ids: ids });
+      return text({ ok: true, results, job_ids: ids, ...hubFields(batchHub) });
     }
 
     const results = await Promise.all(prepared.map(async (item, index) => {
@@ -759,7 +828,7 @@ export function createSwarmDispatcher({
       }
       try {
         const jobPinnedUrl = item.backend === 'hub'
-          ? (hubRouter.getJobRouteUrl(view.id) ?? activeHub?.url ?? null)
+          ? (hubRouter.getJobRouteUrl(view.id) ?? null)
           : null;
         const jobClient = jobPinnedUrl ? hub.forBase(jobPinnedUrl) : hub;
         const current = item.backend === 'hub'
