@@ -38,10 +38,10 @@
 
 ## What's New in v0.6.0
 
-> [!TIP]
-> **`v0.6.0` brings DSH 0.3.x support on top of the `v0.5.0` Named Custom Tiers and `v0.4.0` Managed Headless Web Hub:**
+> [!WARNING]
+> **`v0.6.0` is a breaking update (no longer backwards-compatible with DSH `0.1.x`–`0.2.x`, Standalone mode, or `ds-flash`/`ds-pro` forwarding agents).** If you must stay on DSH `0.2.x`, pin `dsh-crew-x@0.5.0`.
 > - **DSH 0.3.x compatibility**: `engines.dsh: >=0.3.0-rc.3 <0.4.0-0`, React 19.3 (`^19.3.1`, `@types/react` `~19.3`), and Node `^24.22.3 || >=26.13.1`. Hub 0.3 boundary fixes: `auth: 'anonymous'` route specs + `/ping` loopback guard, `snapshotEvents()` session accessor, `src/vision-route.mjs` `prepareCall` / `imageRequestPricing` / `imageRequestTarget`, `src/hub-launcher.mjs` `?token=` URL normalization, and model selection migrated off the `agent/request` hook onto `agent.model.select()`.
-> - **Standalone execution retired (breaking)**: `worker.cordis.yml`, the standalone `startJob` runtime, the 20 `@deepseek-ai/*` `devDependencies`, and `dshHostRuntime` are gone. Execution mode is `auto | hub` only. A Managed Headless Web Hub dispatch with no reachable Hub and `hub_auto_start` off now fails closed with `HUB_UNAVAILABLE` (it no longer falls back to a standalone child process). External CLI workers (`worker: "agy"` / `"grok"`) still need no Hub.
+> - **Standalone & forwarding-agent retirement (breaking)**: `worker.cordis.yml`, the standalone `startJob` runtime, the 20 `@deepseek-ai/*` `devDependencies`, and `dshHostRuntime` are gone (`mode` is `auto | hub` only, failing closed with `HUB_UNAVAILABLE` when no Hub is reachable). The `ds-flash` / `ds-pro` forwarding agents are also retired — main agents and subagents now call `dsh_*` MCP tools directly, and updated factory defaults set `default_effort: 'high'`, `inline_max_chars: 50000`, `hub_boot_timeout_sec: 60`, `vision_provider: 'off'`, `vision_model: ''`, and `imagegen_provider: 'off'`.
 > - **Carried forward**: Named Custom Tiers (`custom_tiers`), Managed Headless Web Hub (`v0.4.0`) with `503 HUB_SHUTTING_DOWN` draining retries and pinned per-job/session URLs, and strict-TS modular guardrails (`v0.4.1`).
 
 ---
@@ -124,6 +124,7 @@ dsh plugin --profile web add dsh-connect-workbuddy
 > - **Breaking (v0.6.0):** Standalone execution was retired — `mode: "standalone"` is no longer accepted (`auto | hub` only) and `config.json` entries still carrying it are normalized to `auto`. A DSH model-route dispatch with no reachable Hub and `hub_auto_start: false` fails closed with `HUB_UNAVAILABLE` instead of degrading to a child process. External CLI workers (`worker: "agy"` / `"grok"`) are unaffected.
 > - **Do not mix with upstream:** Never enable `@zseven-w/dsh-crew` and `dsh-crew-x` in the same host simultaneously (MCP tool names collide).
 > - **v0.2.2 defaults (updated in v0.3.1+):** `stall_timeout_sec` defaults to `180` and `on_approval` defaults to `'abort'` (pass `'wait'` to hold for approvals).
+> - **Upgrading to v0.6.0 (from v0.5.x / DSH 0.2.x):** Upgrade DSH to `0.3.0-rc.3+`, update `dsh-crew-x`, and **re-run the installer** (`node src/install/cli.mjs all`, or the Settings panel's Update button) so legacy `ds-flash` / `ds-pro` agent files are automatically backed up and removed and all 4 host playbooks are synced to direct MCP dispatch (`mode: "standalone"` in `config.json` is auto-normalized to `"auto"`). Users who still need DSH `0.2.x` should pin `dsh-crew-x@0.5.0`.
 > - **Upgrading from pre-v0.3.0:** `dsh_run_worker` and `dsh_spawn_worker` were unified into `dsh_swarm_worker` (`task` vs `tasks[]`, `wait: false|true`), and `dsh_worker_result` no longer takes a wait argument. **Re-run the installer** (`node src/install/cli.mjs all`, or the panel's Update button) so your host allowlists drop the two dead rules and pick up `dsh_swarm_worker`.
 
 ---

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.0] - 2026-12-16
 
+> **⚠️ Breaking Update (No Backwards Compatibility):** `v0.6.0` is a breaking release that is **no longer backwards-compatible** with DSH `0.1.x`–`0.2.x`, Standalone execution mode, or `ds-flash` / `ds-pro` forwarding agents. Users who need to stay on DSH `0.2.x` should pin `dsh-crew-x@0.5.0`.
+
 ### ⚠️ DSH Host Compatibility — DSH 0.3.x, React 19.3, Node 24.22.3+
 
 - **DSH 0.3.x support**: `engines.dsh` is now `>=0.3.0-rc.3 <0.4.0-0` (the `0.1.x`–`0.2.x` line is no longer supported). Tested against the DSH `0.3.0-rc.3` host boundary.
@@ -38,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Updated `GLOBAL_CONFIG_DEFAULTS`** (`src/config-store.mjs`): `default_effort` defaults to `'high'` (was `'max'`), `inline_max_chars` to `50000` (was `20000`), `hub_boot_timeout_sec` to `60` (was `25`), `vision_provider` to `'off'` (was `'claude-code'`), `vision_model` to `''` (was `'haiku'`), and `imagegen_provider` to `'off'` (was `'codex'`), with matching fallbacks across `src/server.mjs`, `src/result-offload.mjs`, `src/hub/one-shot-runner.mjs`, `src/hub-client.mjs`, `src/hub-launcher.mjs`, `src/multimodal.mjs`, and `src/client/components/MultimodalCard.tsx`.
 - **Retired `ds-flash` / `ds-pro` forwarding agents**: removed `templates/agent.core.md` and the 8 generated forwarding agent files across Claude Code, Antigravity, Codex, and Grok. `scripts/sync-host-docs.mjs` now generates and `--check`s only the 4 host playbooks (`templates/playbook.core.md` + `templates/hosts.json`), which document direct MCP calling for both main agents and subagents and require calling `dsh_worker_cancel` on unsettled `job_id`s before abandoning, re-dispatching, or deleting a worktree.
 - **Installer cleanup & status detection** (`src/install/*.mjs`): installers no longer write `ds-flash` / `ds-pro` agent files, detect installed state via MCP config / Playbook, and automatically back up and remove legacy `ds-flash` / `ds-pro` files on both reinstall and uninstall across all 4 hosts.
+
+### 🔄 Upgrade & Usage Notes
+
+- **Existing users**: Upgrade DSH to `0.3.0-rc.3+`, update `dsh-crew-x`, and re-run `node src/install/cli.mjs all` (or the Settings panel's Update action) to auto-backup & remove legacy `ds-flash` / `ds-pro` files and sync the 4-host direct-MCP playbooks (`mode: "standalone"` in `config.json` is auto-normalized to `"auto"`). If staying on DSH `0.2.x`, pin `dsh-crew-x@0.5.0`.
+- **New users**: Install via `dsh plugin --profile web add dsh-crew-x` and connect your hosts with `node src/install/cli.mjs all` (requires Node `^24.22.3 || >=26.13.1` and DSH `>=0.3.0-rc.3 <0.4.0-0`).
+- **Unattended long-running tasks**: When dispatching deliberately long-running unattended tasks to DSH, relax all limit parameters (`default_timeout_seconds` / `timeout_seconds`, `stall_timeout_sec`, `max_steps`, `max_output_tokens`) so legitimate work is not aborted early.
 
 ---
 

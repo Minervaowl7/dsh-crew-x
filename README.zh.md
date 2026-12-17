@@ -38,10 +38,10 @@
 
 ## v0.6.0 核心亮点
 
-> [!TIP]
-> **`v0.6.0` 在 `v0.5.0` 命名自定义档位与 `v0.4.0` 托管无头 Web Hub 之上，全面适配 DSH 0.3.x：**
+> [!WARNING]
+> **`v0.6.0` 为破坏性更新（不再向后兼容 DSH `0.1.x`–`0.2.x`、Standalone 模式与 `ds-flash`/`ds-pro` 转发代理）。** 若仍需停留在 DSH `0.2.x`，请锁定使用 `dsh-crew-x@0.5.0`。
 > - **DSH 0.3.x 兼容**：`engines.dsh: >=0.3.0-rc.3 <0.4.0-0`，升级 React 19.3（`^19.3.1`，`@types/react` `~19.3`）与 Node `^24.22.3 || >=26.13.1`。Hub 0.3 边界修复：路由 `auth: 'anonymous'` 与 `/ping` 回环守卫、`snapshotEvents()` 会话访问器、`src/vision-route.mjs` 的 `prepareCall` / `imageRequestPricing` / `imageRequestTarget`、`src/hub-launcher.mjs` 的 `?token=` URL 规范化，以及模型选择从 `agent/request` 钩子迁移到 `agent.model.select()`。
-> - **Standalone 执行退役（破坏性变更）**：移除 `worker.cordis.yml`、独立进程 `startJob` 运行时、20 个 `@deepseek-ai/*` 开发依赖与 `dshHostRuntime` 字段；执行模式仅剩 `auto | hub`。托管无头 Web Hub 模式下若没有可达 Hub 且 `hub_auto_start` 关闭，派发以 `HUB_UNAVAILABLE` 失败关闭（不再回退到独立进程）；外部 CLI Worker（`worker: "agy"` / `"grok"`）仍无需 Hub。
+> - **Standalone 与转发代理退役（破坏性变更）**：移除 `worker.cordis.yml`、独立进程 `startJob` 运行时、20 个 `@deepseek-ai/*` 开发依赖与 `dshHostRuntime` 字段（执行模式仅剩 `auto | hub`，无可达 Hub 且关闭 `hub_auto_start` 时以 `HUB_UNAVAILABLE` 失败关闭）。同时退役四端 `ds-flash` / `ds-pro` 转发代理，主代理与子代理统一直调 `dsh_*` MCP 工具；出厂默认值更新为 `default_effort: 'high'`、`inline_max_chars: 50000`、`hub_boot_timeout_sec: 60`、`vision_provider: 'off'`、`vision_model: ''`、`imagegen_provider: 'off'`。
 > - **延续能力**：命名自定义档位（`custom_tiers`）、托管无头 Web Hub（`v0.4.0`）的 `503 HUB_SHUTTING_DOWN` 优雅重试与单任务/会话 URL 钉死，以及严格类型工程护栏（`v0.4.1`）。
 
 ---
@@ -124,6 +124,7 @@ dsh plugin --profile web add dsh-connect-workbuddy
 > - **破坏性变更（v0.6.0）：** Standalone 执行已退役 —— 不再接受 `mode: "standalone"`（仅 `auto | hub`），仍带该值的 `config.json` 会在读写时归一化为 `auto`。无任何可达 Hub 且 `hub_auto_start: false` 时，DSH 模型路由派发以 `HUB_UNAVAILABLE` 失败关闭，不再降级为独立子进程。外部 CLI Worker（`worker: "agy"` / `"grok"`）不受影响。
 > - **禁止与原版混用：** 请勿在同一宿主内同时启用 `@zseven-w/dsh-crew` 与 `dsh-crew-x`，避免 MCP 工具名冲突。
 > - **默认守卫：** `stall_timeout_sec` 默认 `180`，`on_approval` 默认 `'abort'`（遇审批快断并返回 `approval_required`，传 `'wait'` 可继续等待）。
+> - **升级到 v0.6.0（从 v0.5.x / DSH 0.2.x）：** 请先将 DSH 升级至 `0.3.0-rc.3+`，更新 `dsh-crew-x` 后**重跑安装器**（`node src/install/cli.mjs all`，或设置面板的「更新」按钮），安装器会自动备份并清理残留的 `ds-flash` / `ds-pro` 代理文件，同时同步四端直调 Playbook（`config.json` 中旧的 `mode: "standalone"` 会自动归一化为 `"auto"`）。若仍需停留在 DSH `0.2.x`，请锁定使用 `dsh-crew-x@0.5.0`。
 > - **从 pre-v0.3.0 升级必看：** `dsh_run_worker` 与 `dsh_spawn_worker` 已合并为 `dsh_swarm_worker`（`task` vs `tasks[]`、`wait: false|true`），`dsh_worker_result` 不再接受等待参数。**请重跑安装器**（`node src/install/cli.mjs all`，或设置面板的「更新」按钮），以自动清理两条失效白名单并补入 `dsh_swarm_worker`。
 
 ---
