@@ -683,10 +683,13 @@ test('a hub job that settled while the local lock was still held is evicted on t
   }
 });
 
-test('a hub.get network failure does not leave the cwd locked forever', async () => {
-  // The leak: runOnce spawns a job, then the hub dies mid-wait. Without the
-  // release in its `finally`, the lock would outlive the call with no job behind
-  // it and that cwd would be refused until someone noticed.
+test('a hub.get network failure conservatively preserves the lock while unreachable, then self-heals on recovery', async () => {
+  // #7 conservative rule: runOnce spawns a job, then the hub connection drops
+  // mid-wait and the catch probe fails at the transport layer too. Because a
+  // live writer may still be running behind the broken socket, the lock MUST
+  // survive while the probe cannot reach the job; once the hub recovers and
+  // reports settlement, the next dispatch self-heals via holderIsStale so the
+  // cwd is not locked forever.
   const workspace = tempCwd('e2e-network');
   const stub = makeStubHub();
   stub.state.plan.push({
@@ -696,7 +699,10 @@ test('a hub.get network failure does not leave the cwd locked forever', async ()
   stub.state.plan.push({
     id: 'hub-net-2', status: 'done', result: 'after the disconnect', tokens: { input: 1, output: 1, reasoning: 0 },
   });
-  // Every read of the first job fails at the transport layer, for the whole test.
+  stub.state.plan.push({
+    id: 'hub-net-3', status: 'done', result: 'third ok', tokens: { input: 1, output: 1, reasoning: 0 },
+  });
+  // Every read of the first job fails at the transport layer initially.
   stub.state.failGet.add('hub-net-1');
   const hubUrl = await stub.listen();
   const mcp = await startServer(hubUrl);
@@ -704,37 +710,39 @@ test('a hub.get network failure does not leave the cwd locked forever', async ()
     await mcp.callTool('dsh_worker_config', { mode: 'hub' });
 
     // 1. The dispatch fails: the hub accepted the spawn, then the connection for
-    //    the wait was cut. (A thrown tool error is what an MCP caller sees.)
+    //    the wait and the catch probe was cut. (A thrown tool error is what an MCP caller sees.)
     const broken = await mcp.callTool('dsh_swarm_worker', { task: 'wait on a dead hub', cwd: workspace, timeout_seconds: 1, wait: true });
     assert.equal(broken.isError, true, `expected the transport failure to surface, got ${broken.text}`);
     assert.equal(stub.state.spawns.length, 1);
     // The failure was a READ failure: the spawn itself had answered.
     assert.ok(
-      stub.state.gets.some((g) => g.id === 'hub-net-1'),
+      stub.state.gets.some((g) => g.id === 'hub-net-1' && g.wait > 0),
       'the wait really was attempted against the job the hub handed back',
     );
+    assert.ok(
+      stub.state.gets.some((g) => g.id === 'hub-net-1' && g.wait === 0),
+      'the catch path probed the job with wait=0 before deciding the lock',
+    );
 
-    // 2. The lock must be gone even though the job it named still cannot be
-    //    probed (its GET keeps failing): the release path, not a lucky probe, is
-    //    what frees the cwd. If the lock had leaked, the next acquire would have
-    //    probed hub-net-1, that probe would have failed, and the dispatch would
-    //    have been refused with rejected_by: 'cwd-lock'.
-    const probesAfterFailure = stub.state.gets.filter((g) => g.id === 'hub-net-1').length;
-    const next = await mcp.callTool('dsh_swarm_worker', { task: 'same cwd after the disconnect', cwd: workspace, wait: true });
-    assert.equal(next.payload.rejected_by, undefined, `a freed cwd must accept the next dispatch: ${next.text}`);
+    // 2. While GET /jobs/hub-net-1 still fails at the transport layer, a second
+    //    writer MUST be refused with cwd-lock (conservative lock preservation).
+    const refused = await mcp.callTool('dsh_swarm_worker', { task: 'same cwd while still disconnected', cwd: workspace, wait: true });
+    assert.equal(refused.payload.rejected_by, 'cwd-lock', `a transport failure must conservatively keep the lock: ${refused.text}`);
+    assert.equal(refused.payload.holder?.jobId, 'hub-net-1');
+    assert.equal(stub.state.spawns.length, 1, 'no second writer was admitted while hub-net-1 was unreachable');
+
+    // 3. Once the hub recovers and reports hub-net-1 settled, the next
+    //    dispatch self-heals via holderIsStale and succeeds.
+    stub.state.failGet.delete('hub-net-1');
+    stub.state.jobs.get('hub-net-1').status = 'done';
+    const next = await mcp.callTool('dsh_swarm_worker', { task: 'same cwd after recovery', cwd: workspace, wait: true });
+    assert.equal(next.payload.rejected_by, undefined, `a recovered settled job must self-heal the lock: ${next.text}`);
     assert.equal(next.isError, false, next.text);
     assert.equal(next.payload.id, 'hub-net-2');
     assert.equal(next.payload.status, 'done');
     assert.equal(stub.state.spawns.length, 2, 'the follow-up really reached the hub');
 
-    const probesAfterNext = stub.state.gets.filter((g) => g.id === 'hub-net-1').length;
-    assert.equal(
-      probesAfterNext,
-      probesAfterFailure,
-      'the leaked job was never probed again, so its lock was already gone — not self-healed by accident',
-    );
-
-    // 3. And the cwd is not pinned afterwards either: the settled follow-up
+    // 4. And the cwd is not pinned afterwards either: the settled follow-up
     //    released its own lock, so a third dispatch is admitted.
     const third = await mcp.callTool('dsh_swarm_worker', { task: 'third dispatch', cwd: workspace, wait: true });
     assert.equal(third.payload.rejected_by, undefined, `the cwd must stay usable: ${third.text}`);

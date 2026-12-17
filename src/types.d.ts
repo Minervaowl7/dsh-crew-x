@@ -82,6 +82,18 @@ export interface HubRouteInfo {
   reused?: boolean;
 }
 
+/**
+ * One redacted failure/rejection observed while probing or resolving a hub.
+ * Exposed through `getLastProbeDiagnostics()` so read-only tools and dispatch
+ * refusals can explain WHY no hub was usable without leaking credentials.
+ */
+export interface HubProbeDiagnostic {
+  url: string | null;
+  status: number | null;
+  reason: string;
+  detail: string;
+}
+
 export interface HubDiscoveryEntry {
   url: string;
   pid: number | null;
