@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="#v060-核心亮点">版本亮点</a> &nbsp;·&nbsp;
+  <a href="#v061-核心亮点">版本亮点</a> &nbsp;·&nbsp;
   <a href="#认识一下-crew">认识 Crew</a> &nbsp;·&nbsp;
   <a href="#快速上手">快速上手</a> &nbsp;·&nbsp;
   <a href="#可视化控制面板与实机演示">控制面板与演示</a> &nbsp;·&nbsp;
@@ -36,13 +36,14 @@
 
 ---
 
-## v0.6.0 核心亮点
+## v0.6.1 核心亮点
 
-> [!WARNING]
-> **`v0.6.0` 为破坏性更新（不再向后兼容 DSH `0.1.x`–`0.2.x`、Standalone 模式与 `ds-flash`/`ds-pro` 转发代理）。** 若仍需停留在 DSH `0.2.x`，请锁定使用 `dsh-crew-x@0.5.0`。
-> - **DSH 0.3.x 兼容**：`engines.dsh: >=0.3.0-rc.3 <0.4.0-0`，升级 React 19.3（`^19.3.1`，`@types/react` `~19.3`）与 Node `^24.22.3 || >=26.13.1`。Hub 0.3 边界修复：路由 `auth: 'anonymous'` 与 `/ping` 回环守卫、`snapshotEvents()` 会话访问器、`src/vision-route.mjs` 的 `prepareCall` / `imageRequestPricing` / `imageRequestTarget`、`src/hub-launcher.mjs` 的 `?token=` URL 规范化，以及模型选择从 `agent/request` 钩子迁移到 `agent.model.select()`。
-> - **Standalone 与转发代理退役（破坏性变更）**：移除 `worker.cordis.yml`、独立进程 `startJob` 运行时、20 个 `@deepseek-ai/*` 开发依赖与 `dshHostRuntime` 字段（执行模式仅剩 `auto | hub`，无可达 Hub 且关闭 `hub_auto_start` 时以 `HUB_UNAVAILABLE` 失败关闭）。同时退役四端 `ds-flash` / `ds-pro` 转发代理，主代理与子代理统一直调 `dsh_*` MCP 工具；出厂默认值更新为 `default_effort: 'high'`、`inline_max_chars: 50000`、`hub_boot_timeout_sec: 60`、`vision_provider: 'off'`、`vision_model: ''`、`imagegen_provider: 'off'`。
-> - **延续能力**：命名自定义档位（`custom_tiers`）、托管无头 Web Hub（`v0.4.0`）的 `503 HUB_SHUTTING_DOWN` 优雅重试与单任务/会话 URL 钉死，以及严格类型工程护栏（`v0.4.1`）。
+> [!IMPORTANT]
+> **`v0.6.1` 为 `v0.6.0` 的安全边界与运行时稳定性加固版本**（完整修复 Issues `#2`、`#3`、`#4`；仍要求 DSH `>=0.3.0-rc.3 <0.4.0-0`、React `^19.3.1` 与 Node `^24.22.3 || >=26.13.1`，停留在 DSH `0.2.x` 的用户请锁定 `dsh-crew-x@0.5.0`）。
+> - **Hub HTTP 安全边界加固（Issue #3）**：将 `auth: 'anonymous'` 收紧至仅 MCP 与监听器必需的 5 条路由（`/ping`、`/jobs*`、`/sessions*`、`/providers`、`/worker-probe`），其余 8 条 Web 设置面板管理路由交还 DSH `0.3.x` 宿主鉴权（前端 `fetch` 统一携带 `credentials: 'same-origin'`）；封堵 `POST /jobs/:id/cancel` 简单请求 CSRF 并增加跨站 `Origin` 校验；补齐 `writeGlobalConfig()` 入参校验与原子落盘、路径/JSON 体 HTTP `400` 边界及 `mtimeMs` 模块缓存键。
+> - **托管 `web` Hub 防孤儿泄漏、脱敏与探活诊断（Issue #2）**：冷启失败在 `finally` 彻底回收子进程树（Windows `taskkill /T /F`、POSIX 进程组终止），叠加静态 `package.json` 预检与动态 `404` 早停实现秒级快速失败；错误日志尾部统一脱敏 `?token=` 与 `Bearer` 密钥；探活保留 `401`/`403`/`404` 真实状态码并通过脱敏后的 `hub_diagnostics` 透出。
+> - **并发状态机、持久会话与 CLI Worker 修复（Issue #4）**：纯 Hub 批量 `wait: true` 结算后自动并发补查完整 `result` 正文；消除持久会话 `SESSION_BUSY` 竞态与关闭期句柄泄漏；`runOnce` 仅在确认 `404` 时释放 `cwd` 锁，全链路精确绑定当次接单的 `hubInfo`；修复 `src/cli-workers.mjs` 多字节中文跨 chunk 乱码、无末尾 `\n` 丢末行与 Grok `_msgText` 回退被吞，并清理 `v0.6.0` 默认值文档残留。
+> - **延续 `v0.6.0` 架构**：DSH `0.3.x` / React 19.3 / Node 24.22.3+ 适配、Standalone 与 `ds-flash`/`ds-pro` 转发代理退役（四端直调 MCP）、命名自定义档位（`custom_tiers`）及托管无头 Web Hub（`v0.4.0`）。
 
 ---
 
