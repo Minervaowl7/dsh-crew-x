@@ -11,6 +11,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.1] - 2026-12-18
+
+> **🛡️ Security & Runtime Stability Hardening Release (Issues #2, #3, #4):** `v0.6.1` is a drop-in patch on top of `v0.6.0` (DSH `0.3.0-rc.3+`) that closes Hub HTTP security boundaries, prevents managed `web` Hub orphan leaks & token exposure, and fixes runtime concurrency and CLI output bugs.
+
+### 🔒 Hub HTTP Security & Input Validation (Issue #3)
+
+- **Tightened `auth: 'anonymous'` surface** (`src/hub/routes.mjs`, `src/client/index.tsx`): removed blanket `auth: 'anonymous'` from all 13 Hub routes. Only the 5 routes required by external MCP clients and `scripts/dsh-watch.mjs` (`/ping`, `/jobs*`, `/sessions*`, `/providers`, `/worker-probe`) remain anonymous; the 8 Web Settings admin routes (`/provider-test`, `/config`, `/install/status`, `/install`, `/proc-alive`, `/proc-kill`, `/vision-models`, `/presets`) are returned to DSH `0.3.x` default host authentication (`auth: 'required'`). All 5 panel `fetch` calls in `src/client/index.tsx` now pass `credentials: 'same-origin'`.
+- **Closed `/jobs/:id/cancel` simple-request CSRF & cross-origin access** (`src/hub/routes.mjs`, `src/hub/http-helpers.mjs`): `POST /jobs/:id/cancel` now unconditionally enforces `requireJsonContentType` (no empty-body bypass), and `isLoopbackRequest()` validates `Origin` whenever present (allowing only valid `http:`/`https:` loopback origins and rejecting `"null"`, malformed, or non-loopback origins with `403`).
+- **Config validation, atomic writes & HTTP 400 boundaries** (`src/config-store.mjs`, `src/hub/http-helpers.mjs`, `src/hub/routes.mjs`): `writeGlobalConfig()` validates scalar types, enums, numeric bounds, and `hub_profile` characters (throwing `ConfigValidationError` with `code: 'INVALID_CONFIG'` → HTTP `400`), and writes atomically via same-directory temp file + `renameSync` (with Windows lock-backoff and `finally` cleanup). Added `decodePathSegment()` (`URIError` → `400`) and `readJsonObjectBody()` (rejecting `null`/array/non-plain-object bodies → `400`).
+- **Eliminated unbounded ESM query-string cache growth** (`src/hub/routes.mjs`): `/install/status` and `/install` now key dynamic `install.mjs` imports on file `mtimeMs` instead of `?t=${Date.now()}`.
+
+### 🧯 Managed Web Hub Leak Prevention, Redaction & Probe Diagnostics (Issue #2)
+
+- **Log tail secret redaction** (`src/hub-launcher.mjs`): added exported `redactLogText()` invoked inside `readLogTail()`, masking `?token=` / `access_token` / `api_key` / `key` / `secret` / `auth` query params and `Authorization: Bearer ...` headers across all error paths including lock timeouts.
+- **Zero-orphan cold-start cleanup & dual fast-fail** (`src/hub-launcher.mjs`, `src/plugin-env.mjs`): added `handedOff` tracking and `terminateChild` cleanup in `finally` (Windows `taskkill /PID <pid> /T /F`, POSIX process-group kill — never signaling `process.pid`). Cold-starts now run a gentle static `package.json` precheck on the target profile and a dynamic `404` early-stop probe on `/_dsh/dsh-crew/ping`, failing fast in seconds with zero orphan `dsh` processes when the target profile does not have `dsh-crew-x` installed.
+- **Preserved `401`/`403`/`404` probe diagnostics** (`src/hub-client.mjs`, `src/server.mjs`, `src/mcp/swarm-dispatch.mjs`): `pingOnce()` safely parses non-JSON responses while preserving HTTP status codes; `createHubClient` tracks redacted `lastProbeDiagnostics` (`getLastProbeDiagnostics()`) and surfaces `hub_diagnostics` in `dsh_worker_config`, `dsh_worker_probe`, and `HUB_UNAVAILABLE` payloads when unreachable.
+
+### ⚙️ Runtime Concurrency, Persistent Sessions & CLI Worker Fixes (Issue #4)
+
+- **Pure-Hub batch `wait: true` body hydration** (`src/mcp/swarm-dispatch.mjs`): settled tasks in the `allHub` `wait: true` batch branch missing `result` now concurrently fetch `waitClient.get(id, 0)` (preserving `attachOrigin`) before `finalizeWorkerResult()`.
+- **Persistent session `SESSION_BUSY` race & handle leak fix** (`src/hub/persistent-runner.mjs`, `src/hub/persistent-sessions.mjs`): `spawnPersistentTurn()` synchronously reserves `rec.status = 'running'` before any `await` (with safe rollback that never overwrites `'closed'`); `runPersistentAttempt()` disposes newly opened handles immediately if the session closed or lost turn ownership mid-open. `resolvePersistedSessionPreset()` now stops on the latest `agent-preset/selected` event even when its payload is empty.
+- **Conservative `runOnce` lock retention & per-dispatch Hub binding** (`src/mcp/swarm-dispatch.mjs`): `runOnce` only releases the `cwd` lock on confirmed `404` (`isHubJobNotFound`), retaining the lock on transient 5xx/timeout/network errors; all dispatch paths now bind the exact `hubInfo` returned by `runWithDrainingRetry` instead of reading shared mutable `activeHub`.
+- **CLI worker output integrity & default-value cleanup** (`src/cli-workers.mjs`, `src/client/hooks/useCrewConfig.ts`, 4-host `dsh-config` docs): set UTF-8 encoding on `stdout`/`stderr` (preventing split multi-byte UTF-8 corruption), switched settlement to `close` with final buffer flush (preserving trailing NDJSON without `\n`), and changed `job._text ?? job._msgText` to `job._text || job._msgText` so Grok fallback text is not swallowed by `""`. Updated remaining `v0.6.0` default references (`hubBootSaved` `25` → `60`, 4-host `dsh-config` docs `20000` → `50000` and `25` → `60`).
+
+---
+
 ## [0.6.0] - 2026-12-16
 
 > **⚠️ Breaking Update (No Backwards Compatibility):** `v0.6.0` is a breaking release that is **no longer backwards-compatible** with DSH `0.1.x`–`0.2.x`, Standalone execution mode, or `ds-flash` / `ds-pro` forwarding agents. Users who need to stay on DSH `0.2.x` should pin `dsh-crew-x@0.5.0`.

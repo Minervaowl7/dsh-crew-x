@@ -6,7 +6,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { fileURLToPath } from 'node:url';
 import { cancelJob, listJobs, getJob, jobView } from './jobs.mjs';
-import { hub, redactHubUrl } from './hub-client.mjs';
+import { hub, redactHubUrl, getLastProbeDiagnostics } from './hub-client.mjs';
 import { listProfiles } from './worker-profiles.mjs';
 import { DEFAULT_ORIGIN_DEPTH_LIMIT } from './origin-guard.mjs';
 import { getCwdLocks } from './cwd-lock.mjs';
@@ -39,7 +39,7 @@ import {
 /** @typedef {import('./types.d.ts').GlobalConfig} GlobalConfig */
 /** @typedef {import('./types.d.ts').SessionConfig} SessionConfig */
 
-const server = new McpServer({ name: 'dsh-crew-x', version: '0.6.0' });
+const server = new McpServer({ name: 'dsh-crew-x', version: '0.6.1' });
 
 const tierSchema = z.string().min(1).optional().describe('Worker model tier ("flash", "pro", or a configured custom tier id; custom tiers require explicit opt-in from the user). flash = mechanical, well-scoped work (single-file edits, lookups, formatting); pro = multi-file changes, debugging, design judgment. Omit to use the session default. Ignored when worker= is set.');
 const effortSchema = z.enum(['off', 'high', 'max']).optional().describe('Reasoning effort for the worker. Omit to use the session default. With worker= it only applies when passed explicitly and the profile supports it (agy maps to low/medium/high).');
@@ -191,7 +191,14 @@ server.registerTool('dsh_worker_probe', {
     return text(modelNotAllowedRefusal(target, globalConfig, { tool_call_verified: false }));
   }
   let activeHub = await hubRouter.resolveTarget(true);
-  if (!activeHub) return text({ status: 'hub_unavailable', tool_call_verified: false });
+  if (!activeHub) {
+    const diagnostics = getLastProbeDiagnostics();
+    return text({
+      status: 'hub_unavailable',
+      tool_call_verified: false,
+      ...(diagnostics.length > 0 ? { hub_diagnostics: diagnostics } : {}),
+    });
+  }
   const result = await hubRouter.runWithDrainingRetry(
     { initialHub: activeHub, onRebind: (fresh) => { activeHub = fresh; } },
     (client) => client.probe(target),
@@ -261,6 +268,7 @@ server.registerTool('dsh_worker_config', {
 
   const resolved = await hubRouter.resolveTarget(false);
   const reachable = Boolean(resolved);
+  const hubDiagnostics = reachable ? [] : getLastProbeDiagnostics();
   const activeHubUrl = reachable ? redactHubUrl(resolved.url) : null;
   const available = reachable ? (await hub.forBase(resolved.url).providers()).providers : null;
   const bindings = describeBindings(sessionConfig);
@@ -285,6 +293,7 @@ server.registerTool('dsh_worker_config', {
     hub_reachable: reachable,
     hub_url: activeHubUrl,
     active_hub_kind: resolved?.kind ?? null,
+    ...(hubDiagnostics.length > 0 ? { hub_diagnostics: hubDiagnostics } : {}),
     bindings,
     allowed_bindings: configuredBindings(globalConfig),
     available_providers: available,

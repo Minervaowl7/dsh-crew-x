@@ -1,6 +1,6 @@
 {
   "name": "dsh-crew-x",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "type": "module",
   "main": "./src/hub/index.mjs",
   "icon": "./docs/assets/icon-180.png",

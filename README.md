@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="#whats-new-in-v060">What's New</a> &nbsp;·&nbsp;
+  <a href="#whats-new-in-v061">What's New</a> &nbsp;·&nbsp;
   <a href="#meet-the-crew">Meet the Crew</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#live-control-plane--demos">Demos &amp; UI</a> &nbsp;·&nbsp;
@@ -36,13 +36,14 @@
 
 ---
 
-## What's New in v0.6.0
+## What's New in v0.6.1
 
-> [!WARNING]
-> **`v0.6.0` is a breaking update (no longer backwards-compatible with DSH `0.1.x`–`0.2.x`, Standalone mode, or `ds-flash`/`ds-pro` forwarding agents).** If you must stay on DSH `0.2.x`, pin `dsh-crew-x@0.5.0`.
-> - **DSH 0.3.x compatibility**: `engines.dsh: >=0.3.0-rc.3 <0.4.0-0`, React 19.3 (`^19.3.1`, `@types/react` `~19.3`), and Node `^24.22.3 || >=26.13.1`. Hub 0.3 boundary fixes: `auth: 'anonymous'` route specs + `/ping` loopback guard, `snapshotEvents()` session accessor, `src/vision-route.mjs` `prepareCall` / `imageRequestPricing` / `imageRequestTarget`, `src/hub-launcher.mjs` `?token=` URL normalization, and model selection migrated off the `agent/request` hook onto `agent.model.select()`.
-> - **Standalone & forwarding-agent retirement (breaking)**: `worker.cordis.yml`, the standalone `startJob` runtime, the 20 `@deepseek-ai/*` `devDependencies`, and `dshHostRuntime` are gone (`mode` is `auto | hub` only, failing closed with `HUB_UNAVAILABLE` when no Hub is reachable). The `ds-flash` / `ds-pro` forwarding agents are also retired — main agents and subagents now call `dsh_*` MCP tools directly, and updated factory defaults set `default_effort: 'high'`, `inline_max_chars: 50000`, `hub_boot_timeout_sec: 60`, `vision_provider: 'off'`, `vision_model: ''`, and `imagegen_provider: 'off'`.
-> - **Carried forward**: Named Custom Tiers (`custom_tiers`), Managed Headless Web Hub (`v0.4.0`) with `503 HUB_SHUTTING_DOWN` draining retries and pinned per-job/session URLs, and strict-TS modular guardrails (`v0.4.1`).
+> [!IMPORTANT]
+> **`v0.6.1` is a security & runtime stability hardening patch on top of `v0.6.0`** (Issues `#2`, `#3`, `#4`; still requires DSH `>=0.3.0-rc.3 <0.4.0-0`, React `^19.3.1`, and Node `^24.22.3 || >=26.13.1` — users staying on DSH `0.2.x` should pin `dsh-crew-x@0.5.0`).
+> - **Hub HTTP security boundaries (Issue #3)**: tightened `auth: 'anonymous'` to only the 5 MCP/watcher routes (`/ping`, `/jobs*`, `/sessions*`, `/providers`, `/worker-probe`) while returning all 8 Web Settings admin routes to DSH `0.3.x` host auth (`credentials: 'same-origin'` on panel fetches); enforced unconditional `application/json` + loopback `Origin` checks on `POST /jobs/:id/cancel`; added `writeGlobalConfig()` validation + atomic writes, HTTP `400` path/body guards, and `mtimeMs`-keyed installer imports.
+> - **Managed `web` Hub leak prevention & diagnostics (Issue #2)**: guaranteed zero-orphan child cleanup (`taskkill /T /F` on Windows, process-group kill on POSIX) with static `package.json` precheck + dynamic `404` early-stop; redacted `?token=` and `Bearer` secrets from all log tails; preserved `401`/`403`/`404` status codes via redacted `hub_diagnostics` in `dsh_worker_config`, `dsh_worker_probe`, and `HUB_UNAVAILABLE`.
+> - **Concurrency, persistent sessions & CLI output fixes (Issue #4)**: hydrated full `result` bodies in pure-Hub `wait: true` batches; closed `SESSION_BUSY` race & mid-close handle leaks in persistent sessions; retained `cwd` locks conservatively on transient errors and pinned exact per-dispatch `hubInfo`; fixed UTF-8 chunk splitting, trailing NDJSON flush, and Grok `_msgText` fallback in `src/cli-workers.mjs`, plus residual `v0.6.0` default-value docs.
+> - **Carried forward from `v0.6.0`**: DSH `0.3.x` / React 19.3 / Node 24.22.3+ support, Standalone & `ds-flash`/`ds-pro` retirement (direct MCP dispatch across all 4 hosts), Custom Tiers (`custom_tiers`), and Managed Headless Web Hub (`v0.4.0`).
 
 ---
 

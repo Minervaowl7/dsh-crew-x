@@ -239,6 +239,46 @@ test('resolvePersistedSessionPreset reads the newest logged selection, then the 
   }), 'p-1');
 });
 
+test('an empty newest agent-preset/selected payload stops resolution and never falls back', () => {
+  // Issue #11.1: the newest selection with NO usable id is an explicit empty
+  // selection, not a missing record. Falling back would silently resurrect a
+  // preset the user already cleared.
+  const events = [
+    { type: 'agent-preset/selected', data: { agentPreset: 'first' } },
+    { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+    { type: 'agent-preset/selected', data: {} },
+  ];
+  assert.equal(resolvePersistedSessionPreset({ events }), null,
+    'must not fall back to the older "first" selection');
+  assert.equal(
+    resolvePersistedSessionPreset({ header: { agentPreset: 'header-one' }, events }),
+    null,
+    'must not fall back to header.agentPreset either',
+  );
+  // A newest selection event with no payload at all stops the same way.
+  assert.equal(resolvePersistedSessionPreset({
+    header: { agentPreset: 'header-one' },
+    events: [
+      { type: 'agent-preset/selected', data: { agentPreset: 'first' } },
+      { type: 'agent-preset/selected' },
+    ],
+  }), null);
+  // Null, non-object, or blank-string payloads also stop without falling back.
+  for (const data of [null, 'x', [], { agentPreset: '   ' }, { agentPreset: '', id: '' }]) {
+    assert.equal(
+      resolvePersistedSessionPreset({
+        header: { agentPreset: 'header-one' },
+        events: [
+          { type: 'agent-preset/selected', data: { agentPreset: 'first' } },
+          { type: 'agent-preset/selected', data },
+        ],
+      }),
+      null,
+      `empty/invalid payload ${JSON.stringify(data)} must stop resolution`,
+    );
+  }
+});
+
 test('cwd is locked (with separator/case equivalence) while preset is only locked when explicit', () => {
   // Same workspace, different spelling: must NOT throw on any platform.
   assert.doesNotThrow(() => validateSessionTurnBinding({
@@ -841,6 +881,173 @@ test('a concurrent turn on a running session is refused with SESSION_BUSY', asyn
   assert.equal(turn2.turnIndex, 2);
 });
 
+test('two concurrent turns race at canonicalPresetId: the first keeps the lock, the second gets 409 SESSION_BUSY', async () => {
+  const fake = makeCtx();
+  const registry = makeRegistry(fake);
+  const seed = await registry.spawn({ task: 'seed', cwd: ISOLATED_HOME, persistent: true });
+  await seed.promise;
+  const sessionId = seed.sessionId;
+  const rec = registry.persistentSessions.get(sessionId);
+  assert.equal(rec.status, 'idle');
+
+  const originalCanonical = registry.canonicalPresetId.bind(registry);
+  let releaseCanonical;
+  const canonicalGate = new Promise((resolve) => { releaseCanonical = resolve; });
+  let canonicalCalls = 0;
+  registry.canonicalPresetId = async (value) => {
+    canonicalCalls += 1;
+    await canonicalGate;
+    return originalCanonical(value);
+  };
+
+  // The first turn synchronously claims the session and then suspends inside
+  // `await canonicalPresetId(...)`.
+  const first = registry.spawnPersistentTurn({ sessionId, task: 'winner', preset: 'flash-preset' });
+  while (canonicalCalls === 0) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(rec.status, 'running', 'the lock is taken before awaiting the preset service');
+
+  // The intruder arrives while the first turn is still inside canonicalPresetId.
+  await assert.rejects(
+    () => registry.spawnPersistentTurn({ task: 'intruder', sessionId, preset: 'flash-preset' }),
+    (err) => err instanceof HubRequestError && err.status === 409 && err.code === 'SESSION_BUSY',
+    'the second turn must be strictly 409 SESSION_BUSY',
+  );
+  assert.equal(canonicalCalls, 1, 'the busy check short-circuits before touching the preset service again');
+  assert.equal(rec.status, 'running', 'the refused turn must not release the winner\'s lock');
+
+  releaseCanonical();
+  const winner = await first;
+  await winner.promise;
+  assert.equal(winner.status, 'done');
+  assert.equal(fake.log.followups.length, 2, 'seed + exactly one winner: the busy turn never started');
+  assert.equal(fake.log.creates.length, 1, 'no second runtime was created');
+  assert.equal(rec.turns, 2, 'the refused turn did not bump the turn counter');
+  assert.equal(rec.status, 'idle');
+});
+
+test('a close while canonicalPresetId is pending yields 409 SESSION_CLOSED and never rolls the record back to idle', async () => {
+  const fake = makeCtx();
+  const registry = makeRegistry(fake);
+  const seed = await registry.spawn({ task: 'seed', cwd: ISOLATED_HOME, persistent: true });
+  await seed.promise;
+  const sessionId = seed.sessionId;
+  const rec = registry.persistentSessions.get(sessionId);
+
+  const originalCanonical = registry.canonicalPresetId.bind(registry);
+  let releaseCanonical;
+  const canonicalGate = new Promise((resolve) => { releaseCanonical = resolve; });
+  let entered = false;
+  registry.canonicalPresetId = async (value) => {
+    entered = true;
+    await canonicalGate;
+    return originalCanonical(value);
+  };
+
+  const pending = registry.spawnPersistentTurn({ sessionId, task: 'loses the race', preset: 'flash-preset' });
+  while (!entered) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(rec.status, 'running');
+
+  await registry.closePersistentSession(sessionId, { reason: 'race-close' });
+  assert.equal(rec.status, 'closed', 'close owns the record status once it has run');
+  assert.equal(registry.persistentSessions.has(sessionId), false);
+
+  releaseCanonical();
+  await assert.rejects(
+    pending,
+    (err) => err instanceof HubRequestError && err.status === 409 && err.code === 'SESSION_CLOSED',
+    'the in-flight turn must observe the close after the preset await',
+  );
+  assert.equal(rec.status, 'closed', 'the catch must NOT roll a concurrently closed record back to idle');
+  assert.equal(fake.log.followups.length, 1, 'only the seed turn ever reached the runtime');
+  assert.equal(rec.turns, 1);
+});
+
+test('a close during openAgentHandle disposes the late handle immediately and clears both handle refs', async () => {
+  const fake = makeCtx();
+  const registry = makeRegistry(fake);
+
+  const disposeCalls = [];
+  const originalDisposeJobHandle = registry.disposeJobHandle.bind(registry);
+  registry.disposeJobHandle = async (job, handle, options) => {
+    disposeCalls.push({ job, handle });
+    return originalDisposeJobHandle(job, handle, options);
+  };
+
+  const originalOpen = registry.openAgentHandle.bind(registry);
+  let releaseOpen;
+  const openGate = new Promise((resolve) => { releaseOpen = resolve; });
+  let entered = false;
+  registry.openAgentHandle = async (rec, opts) => {
+    entered = true;
+    await openGate;
+    return originalOpen(rec, opts);
+  };
+
+  const job = await registry.spawnPersistentSession({ task: 'open then close', cwd: ISOLATED_HOME });
+  while (!entered) await new Promise((resolve) => setImmediate(resolve));
+  const sessionId = job.sessionId;
+  const rec = registry.persistentSessions.get(sessionId);
+  assert.equal(rec.activeJob, job);
+  assert.equal(rec.handle, null, 'the runtime has not been handed back yet');
+  assert.equal(job.handle, null);
+
+  await registry.closePersistentSession(sessionId, { reason: 'race-close' });
+  assert.equal(rec.status, 'closed');
+  assert.equal(rec.handle, null);
+  assert.equal(job.status, 'cancelled');
+  assert.equal(fake.log.disposes, 0, 'close had no handle to dispose yet');
+
+  // Let agents.create() resolve NOW: the handle belongs to a closed turn.
+  releaseOpen();
+  await job.promise;
+
+  assert.equal(fake.log.creates.length, 1, 'the suspended create did complete');
+  assert.equal(fake.log.followups.length, 0, 'the late handle must never receive a followup');
+  assert.equal(fake.log.appends.length, 0, 'no sandbox append may run on the closed turn');
+  assert.equal(fake.log.disposes, 1, 'the late-arriving handle is disposed exactly once');
+  assert.equal(disposeCalls.length, 1, 'cleanup goes through disposeJobHandle');
+  assert.equal(disposeCalls[0].job, job);
+  assert.notEqual(disposeCalls[0].handle, null, 'disposeJobHandle received the leaked handle');
+  assert.equal(rec.handle, null, 'rec.handle must not keep the disposed handle');
+  assert.equal(job.handle, null, 'job.handle must not keep the disposed handle');
+});
+
+test('a turn watchdog timeout during openAgentHandle disposes the late handle immediately and clears both handle refs', async () => {
+  const fake = makeCtx();
+  const registry = makeRegistry(fake);
+
+  const originalOpen = registry.openAgentHandle.bind(registry);
+  let releaseOpen;
+  const openGate = new Promise((resolve) => { releaseOpen = resolve; });
+  let entered = false;
+  registry.openAgentHandle = async (rec, opts) => {
+    entered = true;
+    await openGate;
+    return originalOpen(rec, opts);
+  };
+
+  const job = await registry.spawnPersistentSession({ task: 'timeout during open', cwd: ISOLATED_HOME });
+  while (!entered) await new Promise((resolve) => setImmediate(resolve));
+  const sessionId = job.sessionId;
+  const rec = registry.persistentSessions.get(sessionId);
+
+  registry.fireTurnWatchdog(rec, job, 50);
+  assert.equal(job.settled, true);
+  assert.equal(job.status, 'failed');
+  assert.equal(job.stopReason, 'timeout');
+  assert.equal(rec.status, 'idle');
+  assert.equal(fake.log.disposes, 0);
+
+  releaseOpen();
+  await job.promise;
+
+  assert.equal(fake.log.creates.length, 1);
+  assert.equal(fake.log.followups.length, 0, 'timed-out turn must never run followup');
+  assert.equal(fake.log.disposes, 1, 'late handle from timed-out openAgentHandle must be disposed immediately');
+  assert.equal(rec.handle, null, 'rec.handle must not retain the disposed handle');
+  assert.equal(job.handle, null, 'job.handle must not retain the disposed handle');
+});
+
 // ---------- 7. needs_input keeps the handle ----------
 
 test('needs_input cancels only the turn and keeps the reusable handle', async () => {
@@ -1293,23 +1500,19 @@ test('the persistent-session modules import no host-realm packages', () => {
     'src/hub/one-shot-runner.mjs',
     'src/hub/persistent-runner.mjs',
     'src/hub/watchdogs.mjs',
+    'src/hub/managed-lifecycle.mjs',
+    'src/hub/job-guards.mjs',
   ]) {
     const source = readFileSync(join(ROOT, file), 'utf8');
-    for (const line of source.split('\n')) {
-      if (!/^\s*(?:import|export)\b/.test(line)) continue;
-      const specifier = /from\s+['"]([^'"]+)['"]/.exec(line)?.[1] ?? null;
-      if (specifier === null) continue;
+    const specifiers = [
+      ...[...source.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)].map((m) => m[1]),
+      ...[...source.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]),
+      ...[...source.matchAll(/import\(\s*[`'"]([^`'"]+)[`'"]/g)].map((m) => m[1]),
+    ];
+    for (const specifier of specifiers) {
       assert.ok(
         specifier.startsWith('node:') || specifier.startsWith('./') || specifier.startsWith('../'),
         `${file} imports a non-relative, non-builtin module: ${specifier}`,
-      );
-    }
-    // A dynamic `import()` must obey the same rule as a static one.
-    for (const match of source.matchAll(/import\(\s*[`'"]([^`'"]+)[`'"]/g)) {
-      const specifier = match[1];
-      assert.ok(
-        specifier.startsWith('node:') || specifier.startsWith('./') || specifier.startsWith('../'),
-        `${file} dynamically imports a non-relative, non-builtin module: ${specifier}`,
       );
     }
   }

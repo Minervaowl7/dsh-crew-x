@@ -9,9 +9,9 @@
 // HOME_DIR or config file paths at module import time) so runtime env changes
 // and isolated test homes take effect immediately without module reloading.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { ConfigValidationError, normalizeCustomTiers, validateCustomTiers } from './tier-binding.mjs';
 
 export { ConfigValidationError };
@@ -156,24 +156,228 @@ export function readGlobalConfig() {
   return merged;
 }
 
+// ---------- writeGlobalConfig validation (#9) ----------
+
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F]/u;
+/** `dsh --profile <name>` argument whitelist: 1..64 chars, no leading dot/dash. */
+const HUB_PROFILE_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
+
+/** True for a JSON object: non-null, not an array, not a primitive. */
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function invalid(message) {
+  return new ConfigValidationError(message);
+}
+
+function assertEnum(key, value, allowed) {
+  if (!allowed.includes(value)) {
+    throw invalid(`${key} must be one of ${allowed.map((v) => JSON.stringify(v)).join(', ')}`);
+  }
+}
+
+function assertIntegerInRange(key, value, min, max) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw invalid(`${key} must be an integer in ${min}..${max}`);
+  }
+}
+
+function assertBoolean(key, value) {
+  if (typeof value !== 'boolean') throw invalid(`${key} must be a boolean`);
+}
+
+function assertStringNoControl(key, value) {
+  if (typeof value !== 'string' || CONTROL_CHARS_RE.test(value)) {
+    throw invalid(`${key} must be a string without control characters`);
+  }
+}
+
+/**
+ * Validate one known config field and return its normalized value.
+ * @param {string} key
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+function validateConfigValue(key, value) {
+  switch (key) {
+    case 'default_tier':
+      assertEnum(key, value, ['flash', 'pro']);
+      return value;
+    case 'default_effort':
+      assertEnum(key, value, ['off', 'high', 'max']);
+      return value;
+    case 'mode':
+      assertEnum(key, value, ['auto', 'hub', 'standalone']);
+      return value;
+    case 'tier_policy':
+      assertEnum(key, value, ['auto', 'flash-only', 'pro-only']);
+      return value;
+    case 'on_approval':
+      assertEnum(key, value, ['abort', 'wait']);
+      return value;
+    case 'hub_target':
+      assertEnum(key, value, ['auto', 'desktop', 'web']);
+      return value;
+    case 'default_timeout_seconds':
+      assertIntegerInRange(key, value, 1, 7200);
+      return value;
+    case 'persistent_session_idle_timeout_minutes':
+      assertIntegerInRange(key, value, 1, 1440);
+      return value;
+    case 'stall_timeout_sec':
+      assertIntegerInRange(key, value, 0, 7200);
+      return value;
+    case 'max_steps':
+    case 'max_output_tokens':
+      if (value !== null && !(typeof value === 'number' && Number.isInteger(value) && value > 0)) {
+        throw invalid(`${key} must be null or a positive integer`);
+      }
+      return value;
+    case 'inline_max_chars':
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < -1) {
+        throw invalid(`${key} must be an integer >= -1`);
+      }
+      return value;
+    case 'hub_idle_shutdown_sec':
+      assertIntegerInRange(key, value, 0, 86400);
+      return value;
+    case 'hub_boot_timeout_sec':
+      assertIntegerInRange(key, value, 1, 120);
+      return value;
+    case 'escalate_on_failure':
+    case 'persistent_sessions':
+    case 'persistent_session_idle_timeout_enabled':
+    case 'hub_auto_start':
+      assertBoolean(key, value);
+      return value;
+    case 'vision_provider':
+    case 'vision_model':
+    case 'imagegen_provider':
+    case 'flash_provider':
+    case 'flash_model':
+    case 'pro_provider':
+    case 'pro_model':
+    case 'preset_flash':
+    case 'preset_pro':
+    case 'report_dir':
+      assertStringNoControl(key, value);
+      return value;
+    case 'hub_url': {
+      assertStringNoControl(key, value);
+      if (value !== '') {
+        let parsed;
+        try {
+          parsed = new URL(value);
+        } catch {
+          throw invalid('hub_url must be empty or a valid http(s) URL');
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw invalid('hub_url must be empty or a valid http(s) URL');
+        }
+      }
+      return value;
+    }
+    case 'custom_providers': {
+      if (!Array.isArray(value)) throw invalid('custom_providers must be an array');
+      for (let i = 0; i < value.length; i += 1) {
+        if (!isPlainObject(value[i])) throw invalid(`custom_providers[${i}] must be an object`);
+      }
+      return value;
+    }
+    case 'extra_models': {
+      if (!isPlainObject(value)) throw invalid('extra_models must be an object');
+      for (const [provider, models] of Object.entries(value)) {
+        if (!Array.isArray(models) || models.some((model) => typeof model !== 'string')) {
+          throw invalid(`extra_models[${JSON.stringify(provider)}] must be an array of strings`);
+        }
+      }
+      return value;
+    }
+    case 'custom_tiers':
+      return validateCustomTiers(value);
+    case 'hub_profile':
+      if (typeof value !== 'string' || !HUB_PROFILE_RE.test(value) || value.includes('..')) {
+        throw invalid('hub_profile must be 1..64 characters matching [A-Za-z0-9_][A-Za-z0-9._-]* and must not contain ".."');
+      }
+      return value;
+    default:
+      return value;
+  }
+}
+
+/** Short synchronous sleep without busy-waiting, used only for transient Windows rename locks. */
+function sleepSync(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { /* fallback if SharedArrayBuffer is unavailable */ }
+  }
+}
+
+let tempFileCounter = 0;
+
+/**
+ * Atomically replace `target` with `data`: write a unique sibling temp file,
+ * then rename it over the destination. Windows can transiently refuse the
+ * replace (EPERM/EBUSY/EACCES) while an indexer or antivirus holds the old
+ * file, so those codes get a short bounded retry. The temp file is always
+ * cleaned up, and a failed write never truncates the previous file.
+ * @param {string} target
+ * @param {string} data
+ */
+function writeFileAtomicSync(target, data) {
+  const dir = dirname(target);
+  mkdirSync(dir, { recursive: true });
+  tempFileCounter += 1;
+  const tempFile = join(
+    dir,
+    `.${basename(target)}.${process.pid}.${Date.now()}.${tempFileCounter}.tmp`,
+  );
+  let created = false;
+  try {
+    writeFileSync(tempFile, data, { encoding: 'utf8', flag: 'wx' });
+    created = true;
+    const retryDelaysMs = [10, 20, 40, 80, 160];
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        renameSync(tempFile, target);
+        created = false;
+        return;
+      } catch (err) {
+        const code = err?.code;
+        const transient = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+        if (!transient || attempt >= retryDelaysMs.length) throw err;
+        sleepSync(retryDelaysMs[attempt]);
+      }
+    }
+  } finally {
+    if (created) {
+      try { unlinkSync(tempFile); } catch { /* best-effort cleanup */ }
+    }
+  }
+}
+
 /**
  * @param {Partial<GlobalConfig>} [patch]
  * @returns {GlobalConfig}
  */
 export function writeGlobalConfig(patch) {
-  const validatedCustomTiers = patch && Object.hasOwn(patch, 'custom_tiers') && patch.custom_tiers !== undefined
-    ? validateCustomTiers(patch.custom_tiers)
-    : undefined;
+  if (patch !== undefined && (patch === null || typeof patch !== 'object' || Array.isArray(patch))) {
+    throw invalid('config patch must be an object');
+  }
+  /** @type {Array<[string, unknown]>} */
+  const validated = [];
+  for (const [k, v] of Object.entries(patch ?? {})) {
+    if (v === undefined || !Object.hasOwn(GLOBAL_CONFIG_DEFAULTS, k)) continue;
+    validated.push([k, validateConfigValue(k, v)]);
+  }
   mkdirSync(getConfigDir(), { recursive: true });
   const next = { ...readGlobalConfig() };
-  for (const [k, v] of Object.entries(patch ?? {})) {
-    if (v !== undefined && k in GLOBAL_CONFIG_DEFAULTS) next[k] = v;
-  }
-  if (validatedCustomTiers !== undefined) {
-    next.custom_tiers = validatedCustomTiers;
-  }
+  for (const [k, v] of validated) next[k] = v;
   // v0.6.0 retired standalone execution: never persist the retired mode.
   if (String(next.mode) === 'standalone') next.mode = 'auto';
-  writeFileSync(getGlobalConfigFile(), JSON.stringify(next, null, 2) + '\n');
+  writeFileAtomicSync(getGlobalConfigFile(), JSON.stringify(next, null, 2) + '\n');
   return next;
 }

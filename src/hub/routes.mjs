@@ -5,6 +5,8 @@
 // with ./index.mjs, so it imports NOTHING but Node built-ins and sibling
 // relative modules.
 
+import { statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { readGlobalConfig, writeGlobalConfig } from '../config-store.mjs';
 import { readMergedStatus } from '../status-shard.mjs';
 import { procAlive, killWorkerProcess, parsePid, ProcKillRefused } from '../proc-kill.mjs';
@@ -30,8 +32,32 @@ import {
   parseWaitSeconds,
   parseBoundedInt,
   readBody,
-  readJsonBody,
+  readJsonObjectBody,
+  decodePathSegment,
 } from './http-helpers.mjs';
+
+const INSTALL_MODULE_PATH = fileURLToPath(new URL('../install/install.mjs', import.meta.url));
+let installModuleMtimeMs;
+let installModuleQuery = '';
+
+/**
+ * Import the installer facade, cache-busting ONLY when `install.mjs`'s mtime
+ * changes. A fresh timestamp query per request grew Node's ESM module cache
+ * without bound. If `statSync` fails, fall back to the plain module URL.
+ */
+function loadInstallModule() {
+  let mtimeMs;
+  try {
+    mtimeMs = statSync(INSTALL_MODULE_PATH).mtimeMs;
+  } catch {
+    return import('../install/install.mjs');
+  }
+  if (mtimeMs !== installModuleMtimeMs) {
+    installModuleMtimeMs = mtimeMs;
+    installModuleQuery = `?mtime=${mtimeMs}`;
+  }
+  return import(`../install/install.mjs${installModuleQuery}`);
+}
 
 /**
  * Mount all loopback hub HTTP routes onto `webServer` and return their disposers.
@@ -52,7 +78,6 @@ export function mountHubRoutes({
   const PING_ROUTE = `${ROUTE_BASE}/ping`;
 
   const register = (spec) => webServer.register({
-    auth: 'anonymous',
     ...spec,
     handler: async (...args) => {
       captureRequestUrl(args[0]);
@@ -66,14 +91,14 @@ export function mountHubRoutes({
   });
 
   disposers.push(register({
-    kind: 'exact', path: `${ROUTE_BASE}/worker-probe`,
+    kind: 'exact', path: `${ROUTE_BASE}/worker-probe`, auth: 'anonymous',
     handler: async (req, res) => {
       if (!isLoopbackRequest(req)) return sendJson(res, 403, { ok: false, error: 'loopback only' });
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'POST only' }, { allow: 'POST' });
       if (lifecycle.isDraining()) return sendShuttingDown(res);
       if (requireJsonContentType(res, req)) return;
       try {
-        const body = await readBody(req);
+        const body = await readJsonObjectBody(req);
         if (typeof body.provider !== 'string' || body.provider.trim() === '' || typeof body.model !== 'string' || body.model.trim() === '') return sendJson(res, 400, { ok: false, error: 'provider and model required' });
         const probeTarget = { provider: body.provider.trim(), model: body.model.trim() };
         const probeCfg = hub.getConfig?.() ?? {};
@@ -88,12 +113,17 @@ export function mountHubRoutes({
         }
         const result = await probeProvider(ctx.llm, probeTarget);
         return sendJson(res, 200, { ok: true, result });
-      } catch { return sendJson(res, 400, { ok: false, error: 'invalid probe request' }); }
+      } catch (err) {
+        if (err instanceof HubRequestError) {
+          return sendJson(res, err.status, { ok: false, error: err.message, ...(err.code ? { code: err.code } : {}) });
+        }
+        return sendJson(res, 500, { ok: false, error: err?.message ?? String(err) });
+      }
     },
   }));
 
   disposers.push(register({
-    kind: 'exact', path: `${ROUTE_BASE}/ping`,
+    kind: 'exact', path: `${ROUTE_BASE}/ping`, auth: 'anonymous',
     // `/ping` stays a 200 even while draining: it is the liveness/identity
     // probe, and a hub that is closing is still a hub.
     handler: (req, res) => {
@@ -133,7 +163,7 @@ export function mountHubRoutes({
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'POST only' }, { allow: 'POST' });
       if (requireJsonContentType(res, req)) return;
       try {
-        const body = await readBody(req);
+        const body = await readJsonObjectBody(req);
         adoptLang(body?.lang);
         const pid = parsePid(body?.pid);
         if (pid === null) return sendJson(res, 400, { ok: false, error: 'pid must be a positive integer' });
@@ -145,6 +175,9 @@ export function mountHubRoutes({
         const result = await killWorkerProcess({ pid, pgid });
         return sendJson(res, 200, { ok: true, ...result });
       } catch (err) {
+        if (err instanceof HubRequestError) {
+          return sendJson(res, err.status, { ok: false, error: err.message, ...(err.code ? { code: err.code } : {}) });
+        }
         if (err instanceof ProcKillRefused) {
           return sendJson(res, 403, { ok: false, error: err.message, code: err.code, pid: err.pid ?? null, command: err.command ?? null });
         }
@@ -154,7 +187,7 @@ export function mountHubRoutes({
   }));
 
   disposers.push(register({
-    kind: 'prefix', path: `${ROUTE_BASE}/jobs`,
+    kind: 'prefix', path: `${ROUTE_BASE}/jobs`, auth: 'anonymous',
     handler: async (req, res) => {
       if (!isLoopbackRequest(req)) return sendJson(res, 403, { ok: false, error: 'loopback only' });
       try {
@@ -210,18 +243,19 @@ export function mountHubRoutes({
           }
         }
         if (req.method === 'GET' && parts.length === 1) {
+          const jobId = decodePathSegment(parts[0]);
           const wait = parseWaitSeconds(url.searchParams.get('wait'));
           if (wait === null) return sendJson(res, 400, { ok: false, error: 'wait must be a non-negative integer number of seconds' });
           let job;
           if (wait > 0) {
             lifecycle.enterWaiter();
             try {
-              job = await hub.wait(parts[0], Math.min(wait, 600) * 1000);
+              job = await hub.wait(jobId, Math.min(wait, 600) * 1000);
             } finally {
               lifecycle.leaveWaiter();
             }
           } else {
-            job = await hub.wait(parts[0], 0);
+            job = await hub.wait(jobId, 0);
           }
           if (!job) return sendJson(res, 404, { ok: false, error: 'no such job' });
           return sendJson(res, 200, { ok: true, job: hub.view(job, true) });
@@ -229,7 +263,7 @@ export function mountHubRoutes({
         if (req.method === 'POST' && parts.length === 1 && parts[0] === 'batch') {
           if (lifecycle.isDraining()) return sendShuttingDown(res);
           if (requireJsonContentType(res, req)) return undefined;
-          const payload = await readBody(req, 1024 * 1024);
+          const payload = await readJsonObjectBody(req, { limit: 1024 * 1024 });
           adoptLang(payload?.lang);
           const jobs = payload?.jobs;
           const spawned = await hub.spawnBatch(Array.isArray(jobs) ? jobs : []);
@@ -238,20 +272,16 @@ export function mountHubRoutes({
         if (req.method === 'POST' && parts.length === 0) {
           if (lifecycle.isDraining()) return sendShuttingDown(res);
           if (requireJsonContentType(res, req)) return undefined;
-          const payload = await readBody(req);
+          const payload = await readJsonObjectBody(req);
           const job = await hub.spawn(payload);
           return sendJson(res, 200, { ok: true, job: hub.view(job) });
         }
         if (req.method === 'POST' && parts.length === 2 && parts[1] === 'cancel') {
-          // A cancel carries no parameters, so a BODY-LESS POST is allowed; a
-          // declared body must still carry application/json.
-          const declaredLength = Number(req.headers?.['content-length'] ?? 0);
-          const hasBody = declaredLength > 0 || req.headers?.['transfer-encoding'] !== undefined;
-          if (hasBody) {
-            if (requireJsonContentType(res, req)) return undefined;
-            try { await readBody(req); } catch { /* the body is advisory here */ }
-          }
-          const job = await hub.cancel(parts[0]);
+          // Unconditional CSRF/content-type guard: a body-less POST cannot
+          // skip the application/json requirement anymore.
+          if (requireJsonContentType(res, req)) return undefined;
+          try { await readBody(req); } catch { /* the body is advisory here */ }
+          const job = await hub.cancel(decodePathSegment(parts[0]));
           if (!job) return sendJson(res, 404, { ok: false, error: 'no such job' });
           return sendJson(res, 200, { ok: true, job: hub.view(job, true) });
         }
@@ -273,31 +303,28 @@ export function mountHubRoutes({
   }));
 
   disposers.push(register({
-    kind: 'prefix', path: `${ROUTE_BASE}/sessions`,
+    kind: 'prefix', path: `${ROUTE_BASE}/sessions`, auth: 'anonymous',
     handler: async (req, res) => {
       if (!isLoopbackRequest(req)) return sendJson(res, 403, { ok: false, error: 'loopback only' });
-      const url = new URL(req.url, 'http://localhost');
-      const parts = url.pathname.slice(`${ROUTE_BASE}/sessions`.length).split('/').filter(Boolean);
       try {
+        const url = new URL(req.url, 'http://localhost');
+        const parts = url.pathname.slice(`${ROUTE_BASE}/sessions`.length).split('/').filter(Boolean);
         if (req.method === 'GET' && parts.length === 0) {
           return sendJson(res, 200, { ok: true, sessions: hub.listPersistentSessions() });
         }
         if (req.method === 'POST' && parts.length === 2 && parts[1] === 'turns') {
           if (lifecycle.isDraining()) return sendShuttingDown(res);
           if (requireJsonContentType(res, req)) return undefined;
-          const sessionId = decodeURIComponent(parts[0]);
-          const body = await readJsonBody(req);
+          const sessionId = decodePathSegment(parts[0]);
+          const body = await readJsonObjectBody(req);
           adoptLang(body?.lang);
           const job = await hub.spawnPersistentTurn({ ...body, sessionId });
           return sendJson(res, 200, { ok: true, session_id: job.sessionId, turn_index: job.turnIndex, job: hub.view(job, true) });
         }
         if (req.method === 'POST' && parts.length === 2 && parts[1] === 'close') {
           if (requireJsonContentType(res, req)) return undefined;
-          const sessionId = decodeURIComponent(parts[0]);
-          const body = await readJsonBody(req).catch((err) => {
-            if (err instanceof HubRequestError && err.code === 'INVALID_JSON') throw err;
-            return {};
-          });
+          const sessionId = decodePathSegment(parts[0]);
+          const body = await readJsonObjectBody(req);
           adoptLang(body?.lang);
           const result = await hub.closePersistentSession(sessionId, { reason: body?.reason });
           return sendJson(res, 200, { ok: true, ...result });
@@ -326,10 +353,13 @@ export function mountHubRoutes({
         }
         if (req.method === 'POST') {
           if (requireJsonContentType(res, req)) return undefined;
-          return sendJson(res, 200, { ok: true, config: writeGlobalConfig(await readBody(req)) });
+          return sendJson(res, 200, { ok: true, config: writeGlobalConfig(await readJsonObjectBody(req)) });
         }
         return sendJson(res, 405, { ok: false, error: 'GET or POST' }, { allow: 'GET, POST' });
       } catch (err) {
+        if (err instanceof HubRequestError) {
+          return sendJson(res, err.status, { ok: false, error: err.message, ...(err.code ? { code: err.code } : {}) });
+        }
         if (err instanceof ConfigValidationError || err?.code === 'INVALID_CONFIG') {
           return sendJson(res, 400, { ok: false, error: err?.message ?? String(err), code: 'INVALID_CONFIG' });
         }
@@ -358,7 +388,7 @@ export function mountHubRoutes({
   }));
 
   disposers.push(register({
-    kind: 'exact', path: `${ROUTE_BASE}/providers`,
+    kind: 'exact', path: `${ROUTE_BASE}/providers`, auth: 'anonymous',
     handler: async (req, res) => {
       if (!isLoopbackRequest(req)) return sendJson(res, 403, { ok: false, error: 'loopback only' });
       if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'GET only' }, { allow: 'GET' });
@@ -403,12 +433,15 @@ export function mountHubRoutes({
       if (requireJsonContentType(res, req)) return;
       try {
         // The entry comes from the panel form so unsaved edits can be probed.
-        const entry = await readBody(req);
+        const entry = await readJsonObjectBody(req);
         adoptLang(entry?.lang);
         const { testProvider } = await import('../multimodal.mjs');
         const result = await testProvider(entry, entry?.lang);
         return sendJson(res, 200, { ok: true, result });
       } catch (err) {
+        if (err instanceof HubRequestError) {
+          return sendJson(res, err.status, { ok: false, error: err.message, ...(err.code ? { code: err.code } : {}) });
+        }
         return sendJson(res, 500, { ok: false, error: err?.message ?? String(err) });
       }
     },
@@ -419,7 +452,7 @@ export function mountHubRoutes({
     handler: async (req, res) => {
       if (!isLoopbackRequest(req)) return sendJson(res, 403, { ok: false, error: 'loopback only' });
       try {
-        const { installStatus } = await import(`../install/install.mjs?t=${Date.now()}`);
+        const { installStatus } = await loadInstallModule();
         return sendJson(res, 200, { ok: true, status: installStatus() });
       } catch (err) {
         return sendJson(res, 500, { ok: false, error: err?.message ?? String(err) });
@@ -441,13 +474,14 @@ export function mountHubRoutes({
           permissions,
           allowSafePermissions,
           allowDispatchPermissions,
-        } = await readBody(req);
-        // Cache-busted import: the installer must always run the code
-        // currently on disk, not whatever this process first loaded.
+        } = await readJsonObjectBody(req);
+        // Cache-busted only when install.mjs's mtime changes: the installer
+        // must run the code currently on disk without growing the ESM cache
+        // on every request.
         const {
           installClaudeCode, installCodex, installHudSegment, uninstallClaudeCode, uninstallCodex,
           installAgy, installGrok, uninstallAgy, uninstallGrok,
-        } = await import(`../install/install.mjs?t=${Date.now()}`);
+        } = await loadInstallModule();
         if (target === 'claude') {
           const base = await installClaudeCode({ statusline: !!statusline });
           const hud = installHudSegment({});
@@ -472,6 +506,9 @@ export function mountHubRoutes({
         if (target === 'grok-uninstall') return sendJson(res, 200, uninstallGrok({}));
         return sendJson(res, 400, { ok: false, error: 'target must be claude | codex | agy | grok | claude-uninstall | codex-uninstall | agy-uninstall | grok-uninstall' });
       } catch (err) {
+        if (err instanceof HubRequestError) {
+          return sendJson(res, err.status, { ok: false, error: err.message, ...(err.code ? { code: err.code } : {}) });
+        }
         return sendJson(res, 500, { ok: false, error: err?.message ?? String(err) });
       }
     },

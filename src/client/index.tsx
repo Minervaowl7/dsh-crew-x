@@ -136,12 +136,14 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
   );
   const get = useCallback(async <T,>(path: string, signal?: AbortSignal): Promise<T> => readJson<T>(await fetch(withLang(path), {
     cache: 'no-store',
+    credentials: 'same-origin',
     ...(signal ? { signal } : {}),
   }), path), [readJson, withLang]);
   const post = useCallback(async <T,>(path: string, body: object, signal?: AbortSignal): Promise<T> => readJson<T>(await fetch(withLang(path), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...body, lang: locale === 'zh' ? 'zh' : 'en' }),
+    credentials: 'same-origin',
     ...(signal ? { signal } : {}),
   }), path), [readJson, withLang, locale]);
 
@@ -163,7 +165,7 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
   const probeOne = useCallback(async (id: string, pid: number) => {
     let alive: boolean | null = null;
     try {
-      const res = await fetch(withLang(`/proc-alive?pid=${pid}`), { cache: 'no-store' });
+      const res = await fetch(withLang(`/proc-alive?pid=${pid}`), { cache: 'no-store', credentials: 'same-origin' });
       const body = await res.json().catch(() => null) as { ok?: boolean; alive?: boolean } | null;
       alive = res.ok && body?.ok !== false && typeof body?.alive === 'boolean' ? body.alive : null;
     } catch { alive = null; } // hub unreachable / restarting: hide the badge
@@ -193,6 +195,7 @@ function WorkersPanel({ ctx }: { ctx: DshClientContext }) {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ pid: p.pid, ...(p.pgid === null ? {} : { pgid: p.pgid }), lang: locale === 'zh' ? 'zh' : 'en' }),
+        credentials: 'same-origin',
       });
       const body = await res.json().catch(() => null) as { ok?: boolean; signal?: string; alreadyGone?: boolean; error?: string } | null;
       if (res.ok && body?.ok !== false && typeof body?.signal === 'string') {
@@ -644,7 +647,7 @@ export function apply(ctx: DshClientContext): void {
     const poll = async () => {
       if (document.visibilityState !== 'visible') return;
       try {
-        const r = await (await fetch(`${API}/jobs`, { cache: 'no-store' })).json() as { ok?: boolean; jobs?: JobRecord[] };
+        const r = await (await fetch(`${API}/jobs`, { cache: 'no-store', credentials: 'same-origin' })).json() as { ok?: boolean; jobs?: JobRecord[] };
         // WPC10: jobs whose writer process is already gone are orphans, not
         // live work — do not let them inflate the badge.
         const n = r.ok ? (r.jobs ?? []).filter((j) => j.status === 'running' && j.originWriterAlive !== false).length : 0;

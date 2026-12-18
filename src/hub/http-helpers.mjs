@@ -123,6 +123,42 @@ export function isLoopbackRequest(req) {
   // `new URL` keeps the brackets on an IPv6 literal: `[::1]:3080` -> hostname
   // `'[::1]'`, so both spellings have to be accepted.
   const host = url.hostname.toLowerCase();
+  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]' && !isIpv4Loopback(host)) return false;
+
+  // A browser-supplied Origin must itself be a bare loopback authority. When
+  // the header is absent (non-browser callers: MCP, dsh-watch, tests) the
+  // existing peer/Host checks above remain the whole guard.
+  const origin = req?.headers?.origin;
+  if (origin !== undefined && !isLoopbackOrigin(origin)) return false;
+  return true;
+}
+
+/**
+ * Is an `Origin` header value a bare loopback `http:`/`https:` origin?
+ *
+ * Rejects the `null` opaque origin, non-strings, empty strings, whitespace
+ * and control characters, userinfo (`@`), query/fragment junk, backslashes,
+ * any path (including a trailing `/`), and hostnames outside loopback.
+ * Exported for direct unit tests.
+ */
+export function isLoopbackOrigin(origin) {
+  if (typeof origin !== 'string' || origin === '') return false;
+  if (origin.toLowerCase() === 'null') return false;
+  if (/[\s\\@?#\u0000-\u001F\u007F-\u009F]/.test(origin)) return false;
+  const schemeSep = origin.indexOf('://');
+  if (schemeSep <= 0) return false;
+  const authority = origin.slice(schemeSep + 3);
+  if (authority === '' || authority.includes('/')) return false;
+  let url;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+  if (url.username !== '' || url.password !== '') return false;
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '') return false;
+  const host = url.hostname.toLowerCase();
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || isIpv4Loopback(host);
 }
 
@@ -183,11 +219,16 @@ export function parseBoundedInt(value, max) {
 }
 
 export async function readBody(req, limit = 64 * 1024) {
-  let body = '';
+  /** @type {Buffer[]} */
+  const chunks = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    body += chunk;
-    if (body.length > limit) throw new Error('payload too large');
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > limit) throw new Error('payload too large');
+    chunks.push(buf);
   }
+  const body = Buffer.concat(chunks).toString('utf8');
   return body.trim() === '' ? {} : JSON.parse(body);
 }
 
@@ -204,4 +245,31 @@ export async function readJsonBody(req, { limit } = {}) {
   } catch (err) {
     throw new HubRequestError(err?.message ?? 'invalid request body', { status: 400, code: 'INVALID_JSON' });
   }
+}
+
+/**
+ * Decode one URL path segment, turning malformed percent-encoding into a
+ * caller-facing 400 instead of an unhandled URIError / 500.
+ * @param {string} segment
+ */
+export function decodePathSegment(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw new HubRequestError('invalid path segment encoding', { status: 400, code: 'INVALID_PATH' });
+  }
+}
+
+/**
+ * `readJsonBody` for routes whose top-level value must be a JSON object.
+ * `null`, arrays and primitive JSON values are refused with 400 INVALID_JSON.
+ * @param {any} req
+ * @param {{ limit?: number }} [options]
+ */
+export async function readJsonObjectBody(req, options) {
+  const body = await readJsonBody(req, options);
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new HubRequestError('request body must be a JSON object', { status: 400, code: 'INVALID_JSON' });
+  }
+  return body;
 }

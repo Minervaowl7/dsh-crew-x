@@ -380,30 +380,42 @@ export async function startCliJob({ worker, task, cwd, timeoutMs = DEFAULT_TIMEO
   }, timeoutMs);
 
   const handleLine = makeLineHandler(profile, job);
+  // One complete stdout line: keep bounded evidence, refresh liveness, then
+  // (only while the job is still running) parse and fold the NDJSON event.
+  const processLine = (rawLine) => {
+    const line = rawLine.trim();
+    if (!line) return;
+    job._rawLines.push(line.slice(0, 500));
+    if (job._rawLines.length > RAW_LINE_CAP) job._rawLines.splice(0, job._rawLines.length - RAW_LINE_CAP);
+    // Once failed/cancelled/timed-out, ignore what the dying process still
+    // writes: its final events must not refresh liveness or overwrite the
+    // timeout/cancel error we already recorded.
+    if (job.status !== 'running') return;
+    touchActivity(job);
+    try {
+      handleLine(job, line, JSON.parse(line));
+    } catch {
+      // Non-JSON stdout line (banner, stray output): keep as evidence, no parse.
+    }
+  };
   let buf = '';
+  // Decode stdout/stderr as streams, not per-chunk: a multi-byte UTF-8
+  // character can straddle two pipe reads, and chunk.toString() would turn
+  // those halves into U+FFFD. setEncoding() keeps one StringDecoder per
+  // stream so 'data' always delivers complete strings.
+  child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => {
-    buf += chunk.toString();
+    buf += chunk;
     let i;
     while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i).trim();
+      const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
-      if (!line) continue;
-      job._rawLines.push(line.slice(0, 500));
-      if (job._rawLines.length > RAW_LINE_CAP) job._rawLines.splice(0, job._rawLines.length - RAW_LINE_CAP);
-      touchActivity(job);
-      // Once failed/cancelled/timed-out, ignore what the dying process still
-      // writes: its final error events must not overwrite the timeout/cancel
-      // error we already recorded.
-      if (job.status !== 'running') continue;
-      try {
-        handleLine(job, line, JSON.parse(line));
-      } catch {
-        // Non-JSON stdout line (banner, stray output): keep as evidence, no parse.
-      }
+      processLine(line);
     }
   });
+  child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => {
-    job._stderrTail = (job._stderrTail + chunk.toString()).slice(-STDERR_TAIL_BYTES);
+    job._stderrTail = (job._stderrTail + chunk).slice(-STDERR_TAIL_BYTES);
   });
 
   child.on('error', (err) => {
@@ -414,7 +426,15 @@ export async function startCliJob({ worker, task, cwd, timeoutMs = DEFAULT_TIMEO
     });
   });
 
-  child.on('exit', (code, signal) => {
+  // 'close' (not 'exit') fires only after both stdio streams have ended, so
+  // every stdout chunk has been delivered before we settle. Flush a trailing
+  // line that never got its '\n' first: a last NDJSON event without a newline
+  // must still reach handleLine.
+  child.on('close', (code, signal) => {
+    if (buf.trim()) {
+      processLine(buf);
+      buf = '';
+    }
     const timedOut = job._timedOut === true;
     if (job.status === 'running') {
       if (timedOut) {
@@ -435,7 +455,9 @@ export async function startCliJob({ worker, task, cwd, timeoutMs = DEFAULT_TIMEO
       } else if (code === 0) {
         // Stream ended without a result event: fall back to accumulated text
         // and the last per-message usage we saw.
-        job.result = job._text ?? job._msgText ?? '';
+        // `||`, not `??`: `_text` starts as '' and is only filled by agy, so a
+        // nullish fallback would swallow Grok's accumulated `_msgText`.
+        job.result = job._text || job._msgText || '';
         if (job._msgUsage) addTokensFromUsage(job, job._msgUsage);
         job.stopReason = job._stopReason ?? 'completed';
         settle(job, { status: 'done', stopReason: job.stopReason });

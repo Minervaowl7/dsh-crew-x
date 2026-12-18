@@ -25,6 +25,7 @@ function makeSandbox() {
     discoveryFile: join(dir, 'managed-hub.json'),
     lockFile: join(dir, 'hub-boot.lock'),
     logFile: join(dir, 'managed-hub.log'),
+    dshHome: join(dir, 'dsh-home'),
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -65,6 +66,7 @@ test('single-flight coalesces concurrent calls into one spawn', async () => {
     discoveryFile: sb.discoveryFile,
     lockFile: sb.lockFile,
     logFile: sb.logFile,
+    dshHome: sb.dshHome,
     sleep: fastSleep,
     bootTimeoutSec: 5,
     spawnImpl: (command, args, opts) => {
@@ -105,6 +107,7 @@ test('reuses an already-running managed hub without spawning', async () => {
       discoveryFile: sb.discoveryFile,
       lockFile: sb.lockFile,
       logFile: sb.logFile,
+      dshHome: sb.dshHome,
       sleep: fastSleep,
       spawnImpl: () => { spawnCount += 1; return makeFakeChild(); },
       pingUrl: async (url) => ({ ok: true, draining: false, managed: true, kind: 'web-managed', profile: 'web', url }),
@@ -135,6 +138,7 @@ test('a draining managed hub is ignored and a fresh one is cold-started', async 
       discoveryFile: sb.discoveryFile,
       lockFile: sb.lockFile,
       logFile: sb.logFile,
+      dshHome: sb.dshHome,
       sleep: fastSleep,
       bootTimeoutSec: 5,
       spawnImpl: (command, args, opts) => {
@@ -175,6 +179,7 @@ test('cold start uses a shell-free detached spec with DSHPLUGIN_ env only', asyn
       discoveryFile: sb.discoveryFile,
       lockFile: sb.lockFile,
       logFile: sb.logFile,
+      dshHome: sb.dshHome,
       sleep: fastSleep,
       bootTimeoutSec: 5,
       spawnImpl: (command, args, opts) => {
@@ -229,6 +234,7 @@ test('early child exit surfaces the failure and the log tail', async () => {
         discoveryFile: sb.discoveryFile,
         lockFile: sb.lockFile,
         logFile: sb.logFile,
+        dshHome: sb.dshHome,
         sleep: fastSleep,
         bootTimeoutSec: 5,
         spawnImpl: () => {
@@ -261,6 +267,7 @@ test('boot timeout fails with the timeout value and the log tail', async () => {
         discoveryFile: sb.discoveryFile,
         lockFile: sb.lockFile,
         logFile: sb.logFile,
+        dshHome: sb.dshHome,
         bootTimeoutSec: 2,
         now: () => { clock += 500; return clock; },
         sleep: fastSleep,
@@ -295,6 +302,7 @@ test('a waiter blocked on the cross-process boot lock reuses the winner hub with
       discoveryFile: sb.discoveryFile,
       lockFile: sb.lockFile,
       logFile: sb.logFile,
+      dshHome: sb.dshHome,
       bootTimeoutSec: 5,
       sleep: async () => {
         // The peer finishes: it publishes discovery and drops the lock.
@@ -421,6 +429,7 @@ test('default HTTP pingUrl reuses a real loopback hub and skips a draining one',
       discoveryFile: sb.discoveryFile,
       lockFile: sb.lockFile,
       logFile: sb.logFile,
+      dshHome: sb.dshHome,
       spawnImpl: () => { spawnCount += 1; return makeFakeChild(); },
     });
     assert.equal(spawnCount, 0);
@@ -433,6 +442,7 @@ test('default HTTP pingUrl reuses a real loopback hub and skips a draining one',
         discoveryFile: sb.discoveryFile,
         lockFile: sb.lockFile,
         logFile: sb.logFile,
+        dshHome: sb.dshHome,
         bootTimeoutSec: 0,
         sleep: fastSleep,
         spawnImpl: () => { throw new Error('boom-sync'); },
