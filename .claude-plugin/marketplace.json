@@ -3,13 +3,13 @@
   "owner": {
     "name": "xiaobaijiadepugongyingpai-coder"
   },
-  "description": "Production-grade DeepSeek Harness (DSH) worker orchestrator: custom named model tiers, managed headless Web Hub & orthogonal routing, persistent sessions, 5 resilience guards, zero-polling watcher, per-task permissions, Windows worktree isolation, and indexed report offload",
+  "description": "Production-grade DeepSeek Harness (DSH) worker orchestrator: read/write & Git-worktree parallel dispatch, custom named model tiers, managed headless Web Hub & orthogonal routing, persistent sessions, 5 resilience guards, zero-polling watcher, per-task permissions, Windows ACL worktree isolation, and dual report return modes (summary offload or full inline)",
   "plugins": [
     {
       "name": "dsh-crew-x",
       "version": "0.6.2",
       "source": "./",
-      "description": "Production-grade DeepSeek Harness (DSH) worker orchestrator: custom named model tiers, managed headless Web Hub & orthogonal routing, persistent sessions, 5 resilience guards, zero-polling watcher, per-task permissions, Windows worktree isolation, and indexed report offload",
+      "description": "Production-grade DeepSeek Harness (DSH) worker orchestrator: read/write & Git-worktree parallel dispatch, custom named model tiers, managed headless Web Hub & orthogonal routing, persistent sessions, 5 resilience guards, zero-polling watcher, per-task permissions, Windows ACL worktree isolation, and dual report return modes (summary offload or full inline)",
       "category": "workflow"
     }
   ]

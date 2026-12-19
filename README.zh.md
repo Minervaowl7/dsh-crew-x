@@ -2,10 +2,10 @@
   <img src="docs/assets/hero-banner.jpg" alt="DSH Crew X — DeepSeek Harness 多代理编排插件" width="100%" />
 </p>
 
-<h3 align="center">把并发审计与多轮排查，从 Claude Code / Codex / Antigravity / Grok 派给 DeepSeek Harness Worker</h3>
+<h3 align="center">把具体读写任务、并发审计与多轮排查，从 Claude Code / Codex / Antigravity / Grok 派给 DeepSeek Harness Worker</h3>
 
 <p align="center">
-  主代理专注架构与拍板，原始工具日志交给 Worker 消化。可绑定 <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness (DSH)</a> 中已注册的模型路由，内置托管无头 Web Hub、5 组快断守卫与 Windows Worktree 隔离。
+  主代理专注架构与拍板，Worker 承接具体读写改码（可搭配自建 Git Worktree 并发）、只读审计与多轮排查。可绑定 <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness (DSH)</a> 中已注册的模型路由，内置托管无头 Web Hub、5 组快断守卫与 Windows Worktree 隔离。
 </p>
 
 <p align="center">
@@ -101,8 +101,8 @@ dsh web
 
 | 你的痛点 | `dsh-crew-x` 的做法 |
 |---|---|
-| 主上下文被工具日志撑爆 | 超 `inline_max_chars`（`50000`）输出自动落档 `<cwd>/.dsh-reports/`，只回摘要 + 1-based `report_index` 索引 |
-| 想同时跑 5 个审计 | 一次 `tasks[]` 批量派发、原子目录锁、单次审批、通过 `dsh-watch.mjs` 零轮询唤醒结算 |
+| 报告回传两难：全量撑爆上下文，摘要还得再读一遍 | 提供**双模式可选回传**：**摘要 + 1-based `report_index` 落档**（任意正数 `inline_max_chars`，默认 `50000`，传 `0` 强制落档，写入 `<cwd>/.dsh-reports/`），**或全量直回**（`full_reply: true` 内联返回正文；传 `inline_max_chars: -1` 可连落档文件一并跳过） |
+| 想并发跑多个审计或并行改码 | 一次 `tasks[]` 批量派发、原子目录锁、通过 `dsh-watch.mjs` 零轮询唤醒结算——既可同仓并发只读审计，也可搭配 Git Worktree / 分支并发派发读写任务 |
 | 想按任务灵活调度 DSH 中已注册的各类模型 | 自动读取 DSH 实例内已注册的内置路由及其他 Provider 扩展插件注册的路由，绑定到 `flash`/`pro` 或最多 64 个命名 `custom_tiers`；每行 **探测** 按钮可提前验证该路由能否实际执行工具调用 |
 | 多轮排查每轮重读仓库 | 可选持久会话（`persistent: true`），对话与工具历史跨轮保持温热 |
 | Windows 权限报错直接失败 | `permission: "auto"` 自动降级到 `%TEMP%\dsh-crew-worktrees\<id>` 隔离 Git Worktree |
@@ -115,7 +115,7 @@ dsh web
 <p align="center">
   <img src="docs/assets/demo-live-dispatch.gif" alt="实机演示 — Worker 任务看板并发扇出实时进度" width="82%" />
   <br />
-  <sub><strong>实时并发扇出看板</strong> — 同工作区并行派发多个只读任务（含自定义档位），在任务看板实时观察进度、Token 消耗与结算状态。</sub>
+  <sub><strong>实时并发扇出看板</strong> — 并行派发多个只读审计或具体读写任务（搭配 Git Worktree 可并发读写，含自定义档位），在任务看板实时观察进度、Token 消耗与结算状态。</sub>
 </p>
 
 <p align="center">
@@ -154,7 +154,7 @@ dsh web
 <summary><strong>v0.6.1 &amp; v0.6.2 更新说明 — 安全加固、CI 修复与零动态代码</strong></summary>
 
 > [!IMPORTANT]
-> **`v0.6.2`（基于 `v0.6.1` 的维护补丁）：** 从打包产物 `lib/server.mjs` 中剔除未使用的 `ajv`（`new Function`），体积减少 ~282 KB 并彻底消除 `dshmarket` 的 `dynamic-code` 误报；修复 `findUsableBash()` 在 `windows-latest` CI 上的测试隔离问题；全面升级中英文 README 与 `dshmarket` 展示素材，补齐 7 个社区健康文件。零运行时行为变化。
+> **`v0.6.2`（基于 `v0.6.1` 的维护补丁）：** 从打包产物 `lib/server.mjs` 中剔除未使用的 `ajv`（`new Function`），体积减少 ~282 KB 并彻底消除 `dshmarket` 的 `dynamic-code` 误报；修复 `findUsableBash()` 在 `windows-latest` CI 上的测试隔离问题；全面升级中英文 README 与 `dshmarket` 展示素材，补齐 8 个社区健康文件。零运行时行为变化。
 
 > [!IMPORTANT]
 > **`v0.6.1` 为 `v0.6.0` 的安全边界与运行时稳定性加固版本**（完整修复 Issues `#2`、`#3`、`#4`；仍要求 DSH `>=0.3.0-rc.3 <0.4.0-0`、React `^19.3.1` 与 Node `^24.22.3 || >=26.13.1`，停留在 DSH `0.2.x` 的用户请锁定 `dsh-crew-x@0.5.0`）。
@@ -180,7 +180,7 @@ dsh web
         <strong>主代理（统筹指挥官）</strong>—— 你日常使用的 AI 编码宿主（<code>Claude Code</code>、<code>Codex</code>、<code>Antigravity</code> 或 <code>Grok</code>）。专注架构拆解、任务派发与结果拍板，主上下文始终保持清爽不爆仓。
       </p>
       <p>
-        <strong>子 Agent A（DeepSeek 小鲸鱼 Worker）</strong>—— 运行在 DeepSeek Harness 中的 <code>flash</code> / <code>pro</code> 与按需点名的 <code>custom_tiers</code> 专职子代理。负责并发只读审计、按需拉起托管 Web Hub、多轮持久会话排查与 Windows Worktree 隔离改动；干完活举起 <code>✓ VERDICT: PASS</code> 交差，超长细节自动落档至 <code>.dsh-reports/</code>。
+        <strong>子 Agent A（DeepSeek 小鲸鱼 Worker）</strong>—— 运行在 DeepSeek Harness 中的 <code>flash</code> / <code>pro</code> 与按需点名的 <code>custom_tiers</code> 专职子代理。既能承接具体读写改码（搭配 Git Worktree / 分支可并发读写），也能并发只读审计、按需拉起托管 Web Hub、多轮持久会话排查及在 Windows ACL 受限时自动降级 Worktree 隔离；支持按需选择摘要落档至 <code>.dsh-reports/</code> 或全量直回。
       </p>
       <details>
         <summary>原创漫画海报（“Stop everything and applaud Subagent A!”）</summary>
@@ -194,7 +194,7 @@ dsh web
 
 ## 核心能力
 
-- **并发扇出与上下文落档**：四端宿主单次批量派发只读审计，超阈值输出自动落档 .dsh-reports/ 并返回章节索引。
+- **并发读写与双模式回传**：支持具体读写任务、并发审计及搭配 Git Worktree 并发读写；按需选择摘要落档或全量回传。
 - **兼容 DSH 已注册的模型路由**：内置及扩展 Provider 插件注册的路由均可绑定 flash/pro 与最多 64 个命名自定义档位，支持逐行一键探针。
 - **托管无头 Web Hub**：派发时按需冷启、空闲 300s 自动关停，日常无需手动挂着 dsh web。
 - **可选持久会话**：多轮排查保持上下文温热，支持空闲自动回收与显式销毁。
@@ -230,8 +230,8 @@ dsh web
       按需组合 <code>stall_timeout_sec</code>（<code>180s</code>）、<code>on_approval</code>（<code>abort</code>）、<code>max_steps</code>、<code>max_output_tokens</code> 与 <code>inline_max_chars</code>。停滞或触发审批时快速中止并保留现场，告别无限期挂起。
     </td>
     <td width="50%" valign="top">
-      <strong>按字符索引落档</strong><br />
-      超过 <code>inline_max_chars</code>（默认 <code>50000</code>；<code>0</code> 强制落档）的输出自动写入 <code>&lt;cwd&gt;/.dsh-reports/</code>，向主模型仅回传紧凑摘要、1-based <code>report_index</code> 标题行号目录与 <code>tail_summary</code>。
+      <strong>双模式结果回传（摘要落档 / 全量回传）</strong><br />
+      按任务需要自由切换：既可落档至 <code>&lt;cwd&gt;/.dsh-reports/</code> 仅回传紧凑摘要、1-based <code>report_index</code> 与 <code>tail_summary</code>（任意正数 <code>inline_max_chars</code>，默认 <code>50000</code>，传 <code>0</code> 强制落档），也可全量直回（<code>full_reply: true</code> 内联返回正文；传 <code>inline_max_chars: -1</code> 连文件一并跳过）。
     </td>
   </tr>
   <tr>
@@ -253,9 +253,9 @@ dsh web
 ## 适合谁使用？
 
 **适合你，如果你：**
-- 使用 Claude Code / Codex / Antigravity / Grok 作为主代理，希望借助 DeepSeek Harness 并发消化重度只读审计与排查任务
+- 使用 Claude Code / Codex / Antigravity / Grok 作为主代理，希望借助 DeepSeek Harness 并发消化具体读写改码（含搭配 Git Worktree 并发读写）、只读审计与排查任务
 - 希望在设置面板里统一调度 DSH 已注册的各类模型（含官方及扩展 Provider 插件接入的模型），并一键验证工具调用可用性
-- 经常遇到子代理冗长日志撑爆主上下文窗口的问题
+- 希望按需在「摘要落档省上下文」与「全量直回免二次读盘」之间自由切换
 - 在 Windows 下开发，希望目录 ACL 权限报错时自动降级隔离而不直接中止任务
 
 **可以跳过，如果你：**
@@ -273,8 +273,8 @@ dsh web
 | **会话生命周期** | 因宿主而异 | 纯无状态（One-shot） | 可选持久会话（`persistent: true`），1:1 绑定、空闲回收与 `turnEpoch` 看门狗 |
 | **派发与等待模型** | 因宿主而异 | 多工具重叠 + 手动轮询 `status` | 统一 `dsh_swarm_worker` + 事件驱动 `/jobs/wait` 与 `dsh-watch.mjs`（`< 150` 字符唤醒） |
 | **沙盒与 Windows ACL** | 仅宿主沙盒 | 全局模式，受限目录报 `Win32 5` | 4 档逐任务权限 + 权限天花板 + `%TEMP%\dsh-crew-worktrees` 降级 + `win-spawn.mjs` |
-| **结果输出管理** | 直接进主上下文 / 截断 | 大段原始报告全量回传 | 按字符阈值落档（`inline_max_chars: 50000`）+ 1-based `report_index` + `tail_summary` |
-| **并发与目录锁** | 因宿主而异 | 同工作区严格串行 | 反查自愈排他写锁 + `allow_concurrent_cwd` 并行只读扇出 |
+| **结果输出管理** | 直接进主上下文 / 截断 | 大段原始报告全量回传 | 双模式可选：摘要 + 1-based `report_index` 落档（默认 `inline_max_chars: 50000` / `0`）**或**全量直回（`-1` / `full_reply: true`） |
+| **并发与目录锁** | 因宿主而异 | 同工作区严格串行 | 反查自愈排他写锁 + `allow_concurrent_cwd` 并行只读扇出 + 搭配 Git Worktree 并发读写 |
 | **停滞与预算守卫** | 有限 / 因宿主而异 | 卡死或循环失控时无限挂起 | `stall_timeout_sec`（`180s`）、`on_approval`、`max_steps`、`max_output_tokens` 与有界 5s `dispose()` |
 
 </details>
@@ -295,7 +295,7 @@ dsh web
 
 ## 实战工作流
 
-### 1. 并行只读代码审计与索引落档
+### 1. 并发审计、读写任务与双模式回传
 
 <p align="center">
   <picture>
@@ -305,7 +305,7 @@ dsh web
   </picture>
 </p>
 
-同一仓库内并行扇出多个只读审计 Worker，并通过零轮询监听脚本等待结算：
+同一仓库内并行扇出多个只读审计 Worker，并通过零轮询监听脚本等待结算；若是具体读写改码任务，传入 `permission: "workspace-write"`（或 `"auto"`）即可直接派发，需要同仓并行改码时可搭配独立 Git Worktree / 分支（为每个任务传入各自 worktree 的 `cwd`）：
 
 ```jsonc
 // 1. 通过 dsh_swarm_worker 一次调用完成整批派发（一次审批、一次入队）
@@ -387,8 +387,8 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> --mode any|all --coalesce <sec> 
    使用 `permission: "auto"` 时，若触发 `SetNamedSecurityInfoW` 拒绝，返回结果会包含 `isolation: "git-worktree"`、`worktree_path`（位于 `%TEMP%\dsh-crew-worktrees\<id>`）及 `degraded_from`。
 6. **升级插件后必须更新宿主集成**
    每次升级 `dsh-crew-x` 后，请打开 `dsh web` → **设置 → DSH Crew X → 宿主集成 → 更新**（或在源码目录执行 `node src/install/cli.mjs all`），避免旧的代理文件或 Playbook 残留。
-7. **落档报告存在哪里？怎么读？**
-   超出 `inline_max_chars`（默认 `50000`）的输出会写入 `<cwd>/.dsh-reports/`（自动维护 `.gitignore`，受限回退 `~/.config/dsh-crew/reports/<workspace-slug>/`），按返回的 `report_index` 行号区间按需读取即可。
+7. **摘要落档 vs 全量回传怎么选？落档报告存在哪里？**
+   按需切换即可：超出任意正数 `inline_max_chars`（默认 `50000`，传 `0` 强制落档）的输出会写入 `<cwd>/.dsh-reports/`（自动维护 `.gitignore`，受限回退 `~/.config/dsh-crew/reports/<workspace-slug>/`），仅返回摘要 + 1-based `report_index` 行号区间；若主会话需要直接读取完整报告而不想二次读盘，传 `full_reply: true`（内联返回正文，Hub 侧仍可能落档）或 `inline_max_chars: -1`（连落档文件一并跳过）。
 8. **长时间无人值守任务被提前中止**
    派发时显式放宽限制：`timeout_seconds: 7200`、`stall_timeout_sec: 0`（或更大的窗口），并保持 `max_steps: null`、`max_output_tokens: null`。
 
@@ -484,13 +484,6 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
 完整贡献指南与验收命令请参见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 </details>
-
----
-
-## 路线图
-
-- **v0.7.0** — 同项目并行读写隔离（Git Worktree + `write_scope`）
-- 遇到问题或有新想法？欢迎前往 [Discussions](https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/discussions) 或提交 [Issue](https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/issues)。
 
 ---
 

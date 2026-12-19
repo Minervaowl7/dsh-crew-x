@@ -2,10 +2,10 @@
   <img src="docs/assets/hero-banner.jpg" alt="DSH Crew X — DeepSeek Harness Multi-Agent Orchestrator" width="100%" />
 </p>
 
-<h3 align="center">Fan out parallel audits and multi-turn debugging from Claude Code, Codex, Antigravity or Grok to DeepSeek Harness workers</h3>
+<h3 align="center">Fan out coding tasks, parallel audits, and multi-turn debugging from Claude Code, Codex, Antigravity or Grok to DeepSeek Harness workers</h3>
 
 <p align="center">
-  Your main agent keeps the architecture and the verdict while workers absorb the raw tool logs.
+  Your main agent keeps the architecture and verdict while workers run concrete read/write tasks (parallel across Git worktrees you create), audits, and multi-turn debugging.
   Binds model routes registered in <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness (DSH)</a>, runs a managed headless Web Hub, and fails fast with 5 guards and Windows worktree isolation.
 </p>
 
@@ -103,8 +103,8 @@ dsh web
 
 | Your pain | What `dsh-crew-x` does |
 |---|---|
-| Main context drowning in raw tool logs | Outputs over `inline_max_chars` (`50000`) offload to `<cwd>/.dsh-reports/`; host gets a compact summary + 1-based `report_index` |
-| Wanting 5 parallel audits at once | Single `tasks[]` batch call, atomic CWD locking, single approval, zero-polling wake via `dsh-watch.mjs` |
+| Reports either flooding context or forcing a re-read | Two selectable return modes: **summary + 1-based `report_index` offload** (any positive `inline_max_chars`, default `50000`, or `0` to force, saves to `<cwd>/.dsh-reports/`) **or full inline return** (`full_reply: true` returns the body inline; pass `inline_max_chars: -1` to skip writing the file too) |
+| Wanting parallel audits or concurrent edits | Single `tasks[]` batch call, atomic CWD locking, and zero-polling wake via `dsh-watch.mjs` — fan out concurrent read-only audits in one repo, or dispatch concrete read/write coding tasks in parallel across Git worktrees/branches |
 | Wanting to route tasks to models already registered in DSH | Binds built-in routes and routes added by other DSH provider plugins to `flash`/`pro` or up to 64 named `custom_tiers`; a per-row tool-call **Probe** confirms a route can actually run a worker before you rely on it |
 | Multi-turn debugging re-reading the repo | Opt-in persistent sessions (`persistent: true`) keep conversation & tool history warm across turns |
 | Windows `Win32 5` ACL errors killing runs | `permission: "auto"` degrades cleanly into an isolated `%TEMP%\dsh-crew-worktrees\<id>` Git Worktree |
@@ -117,7 +117,7 @@ dsh web
 <p align="center">
   <img src="docs/assets/demo-live-dispatch.gif" alt="Parallel fan-out in the live Jobs Board" width="82%" />
   <br />
-  <sub><strong>Parallel Fan-Out in Live Jobs Board</strong> — Dispatch concurrent read-only workers (including custom tiers) and monitor steps, tokens, and settlement live.</sub>
+  <sub><strong>Parallel Fan-Out in Live Jobs Board</strong> — Dispatch concurrent read-only audits or concrete read/write coding tasks (including Git-worktree parallel edits) and monitor steps, tokens, and settlement live.</sub>
 </p>
 
 <p align="center">
@@ -156,7 +156,7 @@ dsh web
 <summary><strong>What's New in v0.6.1 &amp; v0.6.2 — Security hardening, CI &amp; zero dynamic-code</strong></summary>
 
 > [!IMPORTANT]
-> **`v0.6.2` (maintenance patch on `v0.6.1`):** Removed unused `ajv` (`new Function`) from the bundled MCP server `lib/server.mjs` (shrinking it by ~282 KB and eliminating `dshmarket`'s false-positive `dynamic-code` scan flag), fixed `windows-latest` CI test isolation in `findUsableBash()`, refreshed `README` / `dshmarket` showcase assets, and added 7 community health files. Zero runtime behavior changes.
+> **`v0.6.2` (maintenance patch on `v0.6.1`):** Removed unused `ajv` (`new Function`) from the bundled MCP server `lib/server.mjs` (shrinking it by ~282 KB and eliminating `dshmarket`'s false-positive `dynamic-code` scan flag), fixed `windows-latest` CI test isolation in `findUsableBash()`, refreshed `README` / `dshmarket` showcase assets, and added 8 community health files. Zero runtime behavior changes.
 
 > [!IMPORTANT]
 > **`v0.6.1` is a security & runtime stability hardening patch on top of `v0.6.0`** (Issues `#2`, `#3`, `#4`; still requires DSH `>=0.3.0-rc.3 <0.4.0-0`, React `^19.3.1`, and Node `^24.22.3 || >=26.13.1` — users staying on DSH `0.2.x` should pin `dsh-crew-x@0.5.0`).
@@ -182,7 +182,7 @@ dsh web
         <strong>Main Agent (The Commander)</strong> — Your primary AI coding host (<code>Claude Code</code>, <code>Codex</code>, <code>Antigravity</code>, or <code>Grok</code>). Stays focused on architecture, task decomposition, and final review without drowning in raw tool logs.
       </p>
       <p>
-        <strong>Subagent A (DeepSeek Worker)</strong> — Specialized <code>flash</code> / <code>pro</code> and opt-in <code>custom_tiers</code> workers running inside DeepSeek Harness. Fans out parallel read-only audits, holds multi-turn persistent sessions, boots a managed headless Web Hub on demand, degrades safely into isolated Windows Git Worktrees, and hands back a clean <code>VERDICT: PASS</code> while offloading bulky reports to <code>.dsh-reports/</code>.
+        <strong>Subagent A (DeepSeek Worker)</strong> — Specialized <code>flash</code> / <code>pro</code> and opt-in <code>custom_tiers</code> workers running inside DeepSeek Harness. Executes concrete read/write coding tasks (including parallel edits across Git worktrees/branches), fans out parallel read-only audits, holds multi-turn persistent sessions, boots a managed headless Web Hub on demand, degrades safely into isolated Windows Git Worktrees on ACL denials, and lets you choose between summary offload to <code>.dsh-reports/</code> and full inline return.
       </p>
       <details>
         <summary>Original Comic Poster ("Stop everything and applaud Subagent A!")</summary>
@@ -196,11 +196,11 @@ dsh web
 
 ## Core Capabilities
 
-- **Parallel fan-out & context offload**: Run concurrent tasks from 4 hosts; long outputs offload to .dsh-reports/ with heading index.
+- **Read/write & parallel fan-out**: Dispatch edits, audits, or Git-worktree parallel writes; choose summary offload or full inline return.
 - **Models already registered in DSH**: Bind built-in or provider-plugin routes to flash/pro and up to 64 custom_tiers with live probes.
 - **Managed headless Web Hub**: Cold-starts on demand and shuts down when idle (300s) — no need to keep dsh web open manually.
 - **Opt-in persistent sessions**: Keep multi-turn repo context warm across turns with idle reaping and explicit teardown.
-- **Fail-fast guards & Windows safety**: 5 orthogonal limits prevent hangs, and auto permission falls back to isolated Git Worktrees.
+- **Fail-fast guards & Windows safety**: 5 limits prevent hangs; auto falls back to a Git Worktree on Windows ACL denials.
 
 <details>
 <summary><strong>Deep-dive capability breakdown (all 8 engineering pillars)</strong></summary>
@@ -232,8 +232,8 @@ dsh web
       Combine <code>stall_timeout_sec</code> (<code>180s</code>), <code>on_approval</code> (<code>abort</code>), <code>max_steps</code>, <code>max_output_tokens</code>, and <code>inline_max_chars</code> per dispatch. Stalls and approvals fast-abort with partial state preserved instead of hanging indefinitely.
     </td>
     <td width="50%" valign="top">
-      <strong>Indexed Char Offload</strong><br />
-      Outputs over <code>inline_max_chars</code> (default <code>50000</code>; <code>0</code> forces offload) automatically save to <code>&lt;cwd&gt;/.dsh-reports/</code>, returning a compact summary, 1-based <code>report_index</code> heading ranges, and <code>tail_summary</code>.
+      <strong>Flexible Report Return (Summary vs Full)</strong><br />
+      Choose the mode that fits the task: offload to <code>&lt;cwd&gt;/.dsh-reports/</code> with a compact summary, 1-based <code>report_index</code>, and <code>tail_summary</code> (any positive <code>inline_max_chars</code>, default <code>50000</code>, or <code>0</code> to force), or return the full report inline (<code>full_reply: true</code> keeps the body inline; pass <code>inline_max_chars: -1</code> to skip writing the file too).
     </td>
   </tr>
   <tr>
@@ -255,9 +255,9 @@ dsh web
 ## Is It For You?
 
 **Use `dsh-crew-x` if you…**
-- run Claude Code, Codex, Antigravity, or Grok as your main agent and want parallel worker capacity inside DeepSeek Harness
+- run Claude Code, Codex, Antigravity, or Grok as your main agent and want parallel worker capacity inside DeepSeek Harness for concrete read/write coding tasks (including Git-worktree parallel read/write), audits, and debugging
 - want to route tasks across built-in or extension provider-plugin models already registered in DSH with live tool-call verification
-- hit context limits when verbose worker logs flood your main thread
+- want to choose between compact summary offload (saving context) and full inline return (avoiding a second file read when you need the whole report)
 - work on Windows and need ACL permission denials to degrade cleanly instead of aborting the run
 
 **Skip it if you…**
@@ -275,8 +275,8 @@ dsh web
 | **Multi-Turn Sessions** | Varies by host | Strictly stateless (one-shot) | Opt-in persistent sessions (`persistent: true`), 1:1 binding, idle reaper, `turnEpoch` watchdog |
 | **Dispatch & Waiting** | Host-defined | Split tools + manual polling | Unified `dsh_swarm_worker` + event-driven `/jobs/wait` & `dsh-watch.mjs` (`< 150`-char wake) |
 | **Sandbox & Windows ACL** | Host sandbox only | Global mode; fails on `Win32 5` | 4-tier per-task permissions + ceiling + `%TEMP%\dsh-crew-worktrees` fallback + `win-spawn.mjs` |
-| **Output Management** | Host context / truncation | Full raw output inlined | Char-threshold offload (`inline_max_chars: 50000`) + 1-based `report_index` + `tail_summary` |
-| **Workspace Concurrency** | Varies | Strict single worker per CWD | Self-healing exclusive write lock + `allow_concurrent_cwd` parallel reads |
+| **Output Management** | Host context / truncation | Full raw output inlined | Two selectable modes: summary + 1-based `report_index` offload (`inline_max_chars: 50000` default / `0`) **or** full inline return (`-1` / `full_reply: true`) |
+| **Workspace Concurrency** | Varies | Strict single worker per CWD | Self-healing exclusive write lock per CWD + `allow_concurrent_cwd` parallel reads + parallel read/write across Git worktrees |
 | **Stall & Budget Guards** | Limited / host-dependent | Unbounded hangs | `stall_timeout_sec` (`180s`), `on_approval`, `max_steps`, `max_output_tokens`, bounded 5s `dispose()` |
 
 </details>
@@ -297,7 +297,7 @@ dsh web
 
 ## Production Workflows
 
-### 1. Parallel Read-Only Auditing & Indexed Offload
+### 1. Parallel Auditing, Read/Write Tasks & Dual Return Modes
 
 <p align="center">
   <picture>
@@ -307,7 +307,7 @@ dsh web
   </picture>
 </p>
 
-Fan out concurrent `read-only` auditors against the same workspace and wait without polling:
+Fan out concurrent `read-only` auditors against the same workspace and wait without polling. For concrete read/write coding tasks, pass `permission: "workspace-write"` (or `"auto"`) — and to run multiple writers concurrently on the same repository, pair with separate Git worktrees/branches (passing each worktree's path as `cwd`):
 
 ```jsonc
 // 1. Dispatch the batch in ONE call via dsh_swarm_worker (single approval, one enqueue)
@@ -389,8 +389,8 @@ Available in **DSH Hub + Antigravity** (opt-in via DSH Settings or `dsh_worker_c
    Use `permission: "auto"` (default for workspace writes in many workflows). When `SetNamedSecurityInfoW` fails, the result includes `isolation: "git-worktree"`, `worktree_path` under `%TEMP%\dsh-crew-worktrees\<id>`, and `degraded_from`.
 6. **Always update host integrations after upgrading**
    After upgrading `dsh-crew-x`, open `dsh web` → **Settings → DSH Crew X → Integrations → Update** (or run `node src/install/cli.mjs all` from a repo checkout) so old agent files and playbooks are refreshed.
-7. **Where are offloaded reports stored?**
-   Outputs exceeding `inline_max_chars` (default `50000`) are saved under `<cwd>/.dsh-reports/` (auto-added to `.gitignore`, falling back to `~/.config/dsh-crew/reports/<workspace-slug>/` if needed). Read only the exact line ranges returned in `report_index`.
+7. **Summary offload vs full inline return — where are offloaded reports stored?**
+   Pick whichever fits your workflow: outputs exceeding any positive `inline_max_chars` (default `50000`, or `0` to force offload) are saved under `<cwd>/.dsh-reports/` (auto-added to `.gitignore`, falling back to `~/.config/dsh-crew/reports/<workspace-slug>/` if needed) and return a summary + 1-based `report_index` line ranges. When you need the complete output immediately without reading a file again, pass `full_reply: true` (returns the body inline; the Hub may still write the report file) or `inline_max_chars: -1` (skips writing the file too).
 8. **Long-running unattended tasks aborting early**
    Relax limits explicitly on that dispatch: set `timeout_seconds: 7200`, `stall_timeout_sec: 0` (or a large window), and leave `max_steps: null` / `max_output_tokens: null`.
 
@@ -491,13 +491,6 @@ Exit codes: `0` settled · `1` bad arguments or unreachable Hub · `2` deadline 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor guide and local verification gates.
 
 </details>
-
----
-
-## Roadmap
-
-- **v0.7.0** — Same-project parallel read/write isolation (Git Worktree + `write_scope`)
-- Have a question or idea? Join [Discussions](https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/discussions) or open an [Issue](https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/issues).
 
 ---
 

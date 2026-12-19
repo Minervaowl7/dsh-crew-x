@@ -4,7 +4,7 @@
   "type": "module",
   "main": "./src/hub/index.mjs",
   "icon": "./docs/assets/icon-180.png",
-  "description": "Production-grade DeepSeek Harness (DSH) worker orchestrator: custom named model tiers, managed headless Web Hub & orthogonal routing, persistent sessions, 5 resilience guards, zero-polling watcher, per-task permissions, Windows worktree isolation, and indexed report offload",
+  "description": "Production-grade DeepSeek Harness (DSH) worker orchestrator: read/write & Git-worktree parallel dispatch, custom named model tiers, managed headless Web Hub & orthogonal routing, persistent sessions, 5 resilience guards, zero-polling watcher, per-task permissions, Windows ACL worktree isolation, and dual report return modes (summary offload or full inline)",
   "author": "xiaobaijiadepugongyingpai-coder <xiaobaijiadepugongyingpai@gmail.com>",
   "homepage": "https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x#readme",
   "bugs": {
@@ -29,8 +29,8 @@
     "catalog": {
       "category": "workflow",
       "summary": {
-        "en": "Fan out parallel audits & multi-turn debugging from Claude Code, Codex, Antigravity or Grok to DeepSeek Harness workers; long output lands in .dsh-reports/ instead of your context. Binds DSH-registered model routes (built-in or provider plugins, flash/pro + up to 64 custom_tiers, per-row probe), with a managed headless Web Hub, 5 fail-fast guards & Windows worktree fallback. Fork of ZSeven-W/dsh-crew.",
-        "zh": "把 Claude Code / Codex / Antigravity / Grok 的并发只读审计与多轮排查派给 DeepSeek Harness Worker，超长输出自动落档 .dsh-reports/ 不占主上下文。可绑定 DSH 已注册的模型路由（内置或其他 Provider 插件，flash/pro + 最多 64 个自定义档位，逐行探针），内置托管无头 Web Hub、5 组快断守卫与 Windows Worktree 降级。基于 ZSeven-W/dsh-crew 增强。"
+        "en": "Dispatch read/write coding tasks (Git-worktree parallel), audits & debugging to DSH workers with summary offload or full inline return. Binds DSH-registered model routes (built-in or provider plugins, flash/pro + up to 64 custom_tiers, per-row probe), managed headless Web Hub, 5 fail-fast guards & Windows ACL worktree fallback. Fork of ZSeven-W/dsh-crew.",
+        "zh": "向 DSH Worker 派发具体读写改码（可搭配 Git Worktree 并发）、审计与排查，支持摘要落档或全量直回。可绑定 DSH 已注册模型路由（内置或扩展 Provider 插件，flash/pro + 最多 64 个自定义档位，逐行探针），内置托管无头 Web Hub、5 组快断守卫与 Windows Worktree 降级。基于 ZSeven-W/dsh-crew 增强。"
       },
       "capabilities": [
         "agents",
