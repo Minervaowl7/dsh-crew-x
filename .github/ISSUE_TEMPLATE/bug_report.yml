@@ -1,0 +1,81 @@
+name: Bug report
+description: Report a crash, routing failure, lock leak, or unexpected behavior in dsh-crew-x
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Security note:** Please do **not** report security vulnerabilities here. Use [GitHub Security Advisories](https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/security/advisories/new) instead (see `SECURITY.md`).
+  - type: input
+    id: dsh-crew-version
+    attributes:
+      label: dsh-crew-x version
+      placeholder: "e.g. 0.6.2"
+    validations:
+      required: true
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DeepSeek Harness (DSH) version
+      placeholder: "e.g. 0.3.0-rc.3"
+    validations:
+      required: true
+  - type: input
+    id: node-version
+    attributes:
+      label: Node.js version
+      placeholder: "e.g. 24.22.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11 / 10
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: AI Coding Host
+      options:
+        - Claude Code
+        - Codex CLI
+        - Antigravity
+        - Grok Build CLI
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: hub-target
+    attributes:
+      label: hub_target
+      options:
+        - auto
+        - web
+        - desktop
+        - external CLI only (worker="agy" | "grok")
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps, dispatch payload, or command that reproduces the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted hub_diagnostics / error output
+      description: Do NOT paste API keys, bearer tokens, or `?token=` URLs.
+      render: text

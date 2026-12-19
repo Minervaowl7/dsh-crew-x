@@ -19,7 +19,7 @@
 
   <!-- Header -->
   <text x="40" y="42" class="title">Context Protection: Unbounded Inline vs. Indexed Char Offload</text>
-  <text x="40" y="63" class="sub">Default inline_max_chars: 20,000  ·  0 = force offload with 1-based report_index  ·  -1 = inline full reply</text>
+  <text x="40" y="63" class="sub">Default inline_max_chars: 50,000  ·  0 = force offload with 1-based report_index  ·  -1 = inline full reply</text>
 
   <!-- Left Card: Unbounded -->
   <g transform="translate(40, 86)">

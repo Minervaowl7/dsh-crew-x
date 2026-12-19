@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private Advisory)
+    url: https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/security/advisories/new
+    about: Please report security issues privately instead of opening a public issue.
+  - name: Questions & Troubleshooting (Discussions)
+    url: https://github.com/xiaobaijiadepugongyingpai-coder/dsh-crew-x/discussions
+    about: Ask setup questions, share workflows, or check common troubleshooting tips.

@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an orthogonal capability primitive or UX improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or pain point
+      description: Describe the workflow gap or friction you hit today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: dsh-crew-x prefers orthogonal capability primitives over hardcoded orchestration policies.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
