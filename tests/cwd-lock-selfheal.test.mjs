@@ -932,7 +932,7 @@ test('a mixed batch hub spawn that throws releases the lock instead of pinning t
 /** The lock entries holding a cwd, from the real server's own lock table. */
 async function locksHolding(mcp, workspace) {
   const locks = await cwdLocksOf(mcp);
-  const key = workspace.toLowerCase();
+  const key = normalizeCwd(workspace).toLowerCase();
   return locks.filter((l) => String(l.cwd).toLowerCase() === key);
 }
 
