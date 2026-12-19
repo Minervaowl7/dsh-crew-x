@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Documentation, `dshmarket` catalog metadata & community health**: overhauled bilingual `README.md` / `README.zh.md` for 30-second onboarding and `dshmarket` `PluginIntro` auto-digest compatibility, clarified selectable report return modes (summary + `report_index` offload vs full inline return) and concrete read/write + Git-worktree parallel workflows, added diplomatic wording for DSH-registered built-in and provider-plugin models, added `Is It For You?`, 3-way comparison, and 8-item FAQ sections, fixed stale counts (`4 host playbooks`, `578 unit tests`, `50,000` default `inline_max_chars` in offload SVGs), added 3:2 showcase cards excluded from the npm tarball (`!docs/assets/market-*.png`), removed 6 unreferenced legacy SVGs, and added 8 community health files (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, Issue/PR templates).
+- **Playbook guidance for event-driven `dsh-watch.mjs`** (`templates/playbook.core.md`, 4 synced host playbooks): added guidance advising agents to omit host notification timeouts (e.g., `NotificationTimeoutSeconds` in Antigravity) when running `dsh-watch.mjs` in the background, since `dsh-watch.mjs` is event-driven and the Hub's `stall_timeout_sec` already guards stalls.
 
 ---
 
