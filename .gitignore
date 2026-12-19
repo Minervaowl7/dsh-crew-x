@@ -28,6 +28,7 @@ CLAUDE.md
 docs/images/dsh-crew-logo-v*.png
 docs/onboarding.html
 .dsh-reports/
+.dsh-acl-recovery/
 
 # PowerShell module-analysis cache that a shell can drop here when it resolves
 # LOCALAPPDATA relative to the cwd; never part of the plugin.

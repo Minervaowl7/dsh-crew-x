@@ -328,11 +328,15 @@ export function findUsableBash({ env = process.env, platform = process.platform 
     }
   }
   // MSYS2 / Cygwin install roots people actually use.
-  for (const drive of [env?.SystemDrive ?? 'C:']) {
-    candidates.push(join(drive + '\\', 'msys64', 'usr', 'bin', 'bash.exe'));
-    candidates.push(join(drive + '\\', 'msys32', 'usr', 'bin', 'bash.exe'));
-    candidates.push(join(drive + '\\', 'cygwin64', 'bin', 'bash.exe'));
-    candidates.push(join(drive + '\\', 'cygwin', 'bin', 'bash.exe'));
+  // Respect an explicit empty SystemDrive (used by isolated tests) so we
+  // don't probe the host's C:\msys64 when tests mock a bash-free env.
+  const rawDrive = env?.SystemDrive;
+  const sysDrive = rawDrive == null ? 'C:' : String(rawDrive).trim();
+  if (sysDrive) {
+    candidates.push(join(sysDrive + '\\', 'msys64', 'usr', 'bin', 'bash.exe'));
+    candidates.push(join(sysDrive + '\\', 'msys32', 'usr', 'bin', 'bash.exe'));
+    candidates.push(join(sysDrive + '\\', 'cygwin64', 'bin', 'bash.exe'));
+    candidates.push(join(sysDrive + '\\', 'cygwin', 'bin', 'bash.exe'));
   }
   for (const c of candidates) {
     if (!c || isWslStub(c)) continue;

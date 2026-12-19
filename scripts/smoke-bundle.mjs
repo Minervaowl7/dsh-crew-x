@@ -83,7 +83,12 @@ if (bundleText.includes('node_modules/.pnpm/@deepseek-ai')) fail('bundle contain
 if (bundleText.includes('dsh-sdk-protocol')) fail('bundle contains inlined @deepseek-ai/* code (dsh-sdk-protocol found); build:mcp must keep @deepseek-ai/* external');
 if (bundleText.includes('@deepseek-ai/')) fail('bundle still references an @deepseek-ai/* specifier; standalone dispatch was retired in v0.6.0 and the bundle must stay host-runtime free');
 if (!bundleText.includes('MAX_POLL_SLICE_SECONDS')) fail('bundle lost the MAX_POLL_SLICE_SECONDS long-poll slicing logic');
-console.log('[smoke:mcp] bundle assertions OK: no @deepseek-ai/* references or inlined code; MAX_POLL_SLICE_SECONDS present');
+// Regression guard matching dsh-trust-check's dynamic-code rule: keep ajv's
+// Function-constructor compiler (and any eval/vm usage) out of lib/server.mjs.
+const dynamicCodeRe = /\beval\s*\(|\bnew\s+Function\s*\(|(?:require\(|from\s+|import\s*\(\s*)['"](?:node:)?vm['"]/;
+const dynMatch = dynamicCodeRe.exec(bundleText);
+if (dynMatch) fail('bundle contains dynamic code generation matching dsh-trust-check rule: ' + JSON.stringify(dynMatch[0]));
+console.log('[smoke:mcp] bundle assertions OK: no @deepseek-ai/* references or inlined code; no dynamic-code (eval/Function-constructor/vm); MAX_POLL_SLICE_SECONDS present');
 
 // 2. Fresh temp dir - the 'installed plugin copy'. Nothing but the payload.
 const tmp = mkdtempSync(join(tmpdir(), 'dsh-crew-smoke-'));

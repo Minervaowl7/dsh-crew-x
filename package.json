@@ -1,6 +1,6 @@
 {
   "name": "dsh-crew-x",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "main": "./src/hub/index.mjs",
   "icon": "./docs/assets/icon-180.png",
@@ -29,8 +29,8 @@
     "catalog": {
       "category": "workflow",
       "summary": {
-        "en": "DSH worker orchestrator for Claude Code, Codex, Antigravity & Grok: custom tiers, managed headless Web Hub, persistent sessions, 5 resilience guards, zero-polling watcher, 4-tier permissions, Windows worktrees & indexed offload.",
-        "zh": "面向 Claude Code / Codex / Antigravity / Grok 的 DSH 编排器：支持自定义模型档位、托管无头 Web Hub 与正交路由、持久会话、5 组弹性守卫、零轮询监听、4 档权限、Windows Worktree 降级及按字符索引落档。"
+        "en": "Fan out parallel audits & multi-turn debugging from Claude Code, Codex, Antigravity or Grok to DeepSeek Harness workers; long output lands in .dsh-reports/ instead of your context. Binds DSH-registered model routes (built-in or provider plugins, flash/pro + up to 64 custom_tiers, per-row probe), with a managed headless Web Hub, 5 fail-fast guards & Windows worktree fallback. Fork of ZSeven-W/dsh-crew.",
+        "zh": "把 Claude Code / Codex / Antigravity / Grok 的并发只读审计与多轮排查派给 DeepSeek Harness Worker，超长输出自动落档 .dsh-reports/ 不占主上下文。可绑定 DSH 已注册的模型路由（内置或其他 Provider 插件，flash/pro + 最多 64 个自定义档位，逐行探针），内置托管无头 Web Hub、5 组快断守卫与 Windows Worktree 降级。基于 ZSeven-W/dsh-crew 增强。"
       },
       "capabilities": [
         "agents",
@@ -123,6 +123,7 @@
     "!docs/assets/mascot-emblem.jpg",
     "!docs/assets/hero-hub-routing.png",
     "!docs/assets/demo-*.gif",
+    "!docs/assets/market-*.png",
     "screenshots.json",
     "LICENSE"
   ],

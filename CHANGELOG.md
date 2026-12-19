@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.2] - 2026-12-19
+
+> **Storefront, Static-Scan & CI Maintenance Release:** eliminates the false-positive `dynamic-code` static-scan alert in `dshmarket`, fixes the `windows-latest` CI test isolation failure, and refreshes documentation, visual assets, and community health files. Drop-in patch on top of `v0.6.1` with zero runtime behavior changes.
+
+### Fixed
+
+- **Removed unused `ajv` compiler from `lib/server.mjs`** (`scripts/build-mcp.mjs`, `scripts/smoke-bundle.mjs`): `@modelcontextprotocol/sdk`'s `Server` constructor pulled in `ajv` (`new Function(...)`) solely for `elicitInput()`, which `dsh-crew-x` never calls (all tool schemas are validated with `zod`). Replaced `validation/ajv-provider.js` via an esbuild plugin with a fail-closed stub and added a `smoke:mcp` regression assertion checking zero `eval(` / `new Function(` / `vm` occurrences, eliminating the `dsh-trust-check` `dynamic-code` alert and shrinking the bundled MCP server.
+- **Windows CI test isolation for `findUsableBash()`** (`src/win-spawn.mjs`, `tests/win-spawn.test.mjs`, `tests/multimodal-win.test.mjs`): respect explicit empty `SystemDrive: ''` in isolated tests so `windows-latest` runners with preinstalled `C:\msys64\usr\bin\bash.exe` no longer leak into mocked bash-free environments.
+
+### Changed
+
+- **Documentation, `dshmarket` catalog metadata & community health**: overhauled bilingual `README.md` / `README.zh.md` for 30-second onboarding and `dshmarket` `PluginIntro` auto-digest compatibility, added diplomatic wording for DSH-registered built-in and provider-plugin models, added `Is It For You?`, 3-way comparison, 8-item FAQ, and Roadmap sections, fixed stale counts (`4 host playbooks`, `578 unit tests`, `50,000` default `inline_max_chars` in offload SVGs), added 3:2 showcase cards excluded from the npm tarball (`!docs/assets/market-*.png`), removed 6 unreferenced legacy SVGs, and added 7 community health files (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, Issue/PR templates).
+
+---
+
 ## [0.6.1] - 2026-12-18
 
 > **🛡️ Security & Runtime Stability Hardening Release (Issues #2, #3, #4):** `v0.6.1` is a drop-in patch on top of `v0.6.0` (DSH `0.3.0-rc.3+`) that closes Hub HTTP security boundaries, prevents managed `web` Hub orphan leaks & token exposure, and fixes runtime concurrency and CLI output bugs.

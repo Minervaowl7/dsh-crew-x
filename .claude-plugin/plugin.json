@@ -1,6 +1,6 @@
 {
   "name": "dsh-crew-x",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Production-grade DeepSeek Harness (DSH) worker orchestrator: custom named model tiers, managed headless Web Hub & orthogonal routing, persistent sessions, 5 resilience guards, zero-polling watcher, per-task permissions, Windows worktree isolation, and indexed report offload",
   "author": {
     "name": "xiaobaijiadepugongyingpai-coder"

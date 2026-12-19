@@ -111,7 +111,7 @@ test('Windows PowerShell fallback doubles single quotes and shellRunner selects 
     writeFileSync(join(sys32, 'bash.exe'), 'wsl-stub');
     const runner = shellRunner({
       platform: 'win32',
-      env: { PATH: sys32 },
+      env: { PATH: sys32, SystemDrive: '' },
     });
     assert.equal(runner.kind, 'powershell');
     assert.equal(runner.command, 'powershell.exe');

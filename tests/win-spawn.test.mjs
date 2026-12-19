@@ -121,13 +121,13 @@ test('findUsableBash excludes System32/SysWOW64 WSL bash.exe placeholders on Win
 
     const onlyWsl = findUsableBash({
       platform: 'win32',
-      env: { PATH: `${sys32}${delimiter}${syswow}`, DSH_CREW_BASH: join(sys32, 'bash.exe') },
+      env: { PATH: `${sys32}${delimiter}${syswow}`, DSH_CREW_BASH: join(sys32, 'bash.exe'), SystemDrive: '' },
     });
     assert.equal(onlyWsl, null);
 
     const withReal = findUsableBash({
       platform: 'win32',
-      env: { PATH: `${sys32}${delimiter}${gitBin}` },
+      env: { PATH: `${sys32}${delimiter}${gitBin}`, SystemDrive: '' },
     });
     assert.equal(withReal, realBash);
   } finally {
