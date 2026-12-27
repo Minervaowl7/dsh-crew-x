@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { fileURLToPath } from 'node:url';
 import { cancelJob, listJobs, getJob, jobView } from './jobs.mjs';
 import { hub, redactHubUrl, getLastProbeDiagnostics } from './hub-client.mjs';
-import { listProfiles } from './worker-profiles.mjs';
+import { WORKER_PROFILES, listProfiles } from './worker-profiles.mjs';
 import { DEFAULT_ORIGIN_DEPTH_LIMIT } from './origin-guard.mjs';
 import { getCwdLocks } from './cwd-lock.mjs';
 import { PERMISSIONS, readMaxPermission } from './permission-policy.mjs';
@@ -44,10 +44,10 @@ import { isValidHubJobId, validateReportDir } from './mcp/dispatch-helpers.mjs';
 const server = new McpServer({ name: 'dsh-crew-x', version: '0.7.1' });
 
 const tierSchema = z.string().min(1).optional().describe('flash|pro|custom (opt-in)');
-const effortSchema = z.enum(['off', 'high', 'max']).optional().describe('agy:low/med/high');
-const workerSchema = z.string().optional().describe('CLI agy|grok (no perm)');
+const effortSchema = z.enum(['off', 'high', 'max']).optional().describe('off|high|max (agy:low/med/high)');
+const workerSchema = z.string().optional().describe('opt-in CLI agy|grok (bypass perm; no perm arg)');
 const allowConcurrentCwdSchema = z.boolean().optional().describe('def:false; ro only');
-const permissionSchema = z.enum(PERMISSIONS).optional().describe('full-access=opt-in');
+const permissionSchema = z.enum(PERMISSIONS).optional().describe('def:workspace-write; full-access=opt-in');
 const presetSchema = z.string().optional().describe('Hub preset');
 const inlineLimitSchema = z.number().int().positive().optional().describe('def:1500 tok');
 const fullReplySchema = z.boolean().optional().describe('Full body');
@@ -121,7 +121,7 @@ const swarmSharedShape = {
   effort: effortSchema,
   worker: workerSchema,
   cwd: z.string().optional(),
-  workspace_id: z.string().min(1).optional().describe('Workspace v3 id'),
+  workspace_id: z.string().min(1).refine((v) => v.trim() !== '', 'workspace_id must not be blank').optional().describe('Hub Workspace v3 id (keeps cwd)'),
   timeout_seconds: z.number().int().positive().max(7200).optional(),
   allow_concurrent_cwd: allowConcurrentCwdSchema,
   permission: permissionSchema,
@@ -166,7 +166,7 @@ const dispatchSwarmWorker = createSwarmDispatcher({
 
 server.registerTool('dsh_swarm_worker', {
   title: 'Dispatch worker(s)',
-  description: 'Dispatch task or tasks[] (atomic cwd-lock). wait:false->job_ids/watch_cmd; wait:true waits. worker="agy"|"grok" skips Hub/tiers, rejects permission=. No provider/model overrides. persistent/session_id: single hub-only blocking turn. Close via dsh_session_close.',
+  description: 'Dispatch task or tasks[] (atomic cwd-lock). wait:false->job_ids/watch_cmd; wait:true waits. worker="agy"|"grok" (opt-in, bypass perm) skips Hub/tiers, rejects permission=. No provider/model overrides. persistent/session_id: single hub-only blocking turn (needs persistent_sessions). Close via dsh_session_close.',
   inputSchema: swarmWorkerSchema,
 }, dispatchSwarmWorker);
 
@@ -341,7 +341,8 @@ server.registerTool('dsh_worker_config', {
                 ? null
                 : {
                     count: available.length,
-                    ids: available.map((p) => p.id),
+                    ids: available.slice(0, 16).map((p) => p.id),
+                    ...(available.length > 16 ? { truncated: true } : {}),
                     hint: 'Pass include_providers: true for full model list.',
                   },
             }),
@@ -354,15 +355,15 @@ server.registerTool('dsh_worker_config', {
           ? { providers_warning: `Missing DSH provider ${unknownProviders.join(', ')} (bound: ${unknownTiers.join(', ')}).` }
           : {}),
         ...(customRoutes.length > 0
-          ? { route_caveat: 'Registered in available_providers != runnable; verify with dsh_worker_probe.' }
+          ? { route_caveat: 'Registered provider != runnable; verify with dsh_worker_probe.' }
           : {}),
-        worker_profiles: listProfiles().map(({ name, backend, model, effort, cli }) => ({
+        worker_profiles: listProfiles().map(({ name, backend, model, effort, cli, permission }) => ({
           name,
           backend,
           model,
           effort,
           cli,
-          permission: 'bypass',
+          permission: WORKER_PROFILES[name]?.bypassesPermissions ? 'bypass' : (permission ?? null),
         })),
         max_permission: maxPermission,
         ...(maxPermissionError ? { max_permission_warning: maxPermissionError } : {}),

@@ -413,6 +413,65 @@ test('T3/3.2(MCP): buildHubPayload and dsh_swarm_worker forward optional workspa
     });
     assert.equal(pTurn2.isError, false, pTurn2.text);
     assert.equal(stub.state.turns.at(-1)?.body?.workspace_id, 'ws-persist');
+
+    // 4. Whitespace-only workspace_id is rejected at MCP boundary (single & batch item)
+    const blankSingle = await mcp.callTool('dsh_swarm_worker', {
+      task: 'blank ws single',
+      permission: 'read-only',
+      allow_concurrent_cwd: true,
+      workspace_id: '   ',
+      wait: false,
+    });
+    assert.equal(blankSingle.isError, true, 'whitespace-only workspace_id must be rejected at MCP boundary');
+
+    const blankBatchItem = await mcp.callTool('dsh_swarm_worker', {
+      workspace_id: 'ws-shared',
+      permission: 'read-only',
+      allow_concurrent_cwd: true,
+      tasks: [{ task: 'blank ws item', workspace_id: '  \t ' }],
+      wait: false,
+    });
+    assert.equal(blankBatchItem.isError, true, 'whitespace-only tasks[].workspace_id must be rejected instead of silently clobbering top-level workspace_id');
+  } finally {
+    await mcp.stop();
+    await stub.close();
+  }
+
+  // Defensive unit check: buildHubPayload still omits whitespace-only workspace_id
+  const blankUnit = buildHubPayload(
+    { ...baseItem, merged: { workspace_id: '   ' } },
+    { orchestrator: 'test', cfg: { report_dir: '', inline_max_chars: 50000, stall_timeout_sec: 180, on_approval: 'abort', max_steps: null, max_output_tokens: null } },
+  );
+  assert.equal(Object.hasOwn(blankUnit, 'workspace_id'), false, 'buildHubPayload must omit whitespace-only workspace_id');
+});
+
+test('T3/4.3 audit regression: >16 providers truncate summary ids and stay <= 2,200 chars; include_providers+reset never leaks', async () => {
+  const manyProviders = Array.from({ length: 30 }, (_, i) => ({
+    id: `provider-${String(i).padStart(2, '0')}`,
+    name: `Provider ${i}`,
+    models: [{ id: `m-${i}`, name: `Model ${i}` }],
+  }));
+  const stub = await startStubHub({ providers: manyProviders });
+  const mcp = await startMcpServer({
+    config: { hub_url: stub.url },
+    env: { DSHPLUGIN_CREW_HUB: stub.url },
+  });
+  try {
+    const folded = await mcp.callTool('dsh_worker_config', { reset: true, include_providers: false });
+    assert.equal(folded.isError, false, folded.text);
+    assert.equal(folded.payload.include_providers, undefined);
+    assert.equal(folded.payload.available_providers, undefined);
+    assert.equal(folded.payload.available_providers_summary?.count, 30);
+    assert.equal(folded.payload.available_providers_summary?.ids?.length, 16);
+    assert.equal(folded.payload.available_providers_summary?.truncated, true);
+    assert.ok(
+      folded.text.length <= 2200,
+      `folded config with 30 providers must stay <= 2,200 chars, got ${folded.text.length}`,
+    );
+
+    const expanded = await mcp.callTool('dsh_worker_config', { include_providers: true });
+    assert.equal(expanded.payload.available_providers?.length, 30);
+    assert.equal(expanded.payload.available_providers_summary, undefined);
   } finally {
     await mcp.stop();
     await stub.close();
