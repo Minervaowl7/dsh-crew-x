@@ -34,6 +34,7 @@ import {
 import {
   HubRequestError,
   createPersistentSessionRecord,
+  findPersistedSessionPreset,
   readSessionEvents,
   resolvePersistedSessionPresetAsync,
   snapshotEvents,
@@ -202,13 +203,13 @@ export async function openAgentHandle(registry, rec, { attemptCwd, attemptSessio
       );
     },
   });
+  if (isTurnLive(registry, rec, turnJob) && registry.ctx.get('agentTeams') !== undefined) {
+    await disableAgentTeamAfterCreate(registry, handle?.agent);
+  }
   handleRef.current = handle;
   if (isTurnLive(registry, rec, turnJob)) {
     rec.handle = handle;
     turnJob.handle = handle;
-    if (registry.ctx.get('agentTeams') !== undefined) {
-      await disableAgentTeamAfterCreate(registry, handle?.agent);
-    }
   }
   return handle;
 }
@@ -542,6 +543,7 @@ export function startPersistentTurn(registry, rec, spec) {
         worktreePath: rec.worktreePath,
         effectiveCwd: rec.effectiveCwd,
         cwd: rec.cwd,
+        workspaceId: rec.workspaceId ?? null,
         isolation: rec.isolation,
         degradedFrom: rec.degradedFrom,
       },
@@ -807,6 +809,9 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
     rec.effectiveCwd = persistedWorktree.cwd;
     rec.isolation = nonBlank(persistedWorktree.facts?.isolation) ?? 'git-worktree';
     rec.degradedFrom = nonBlank(persistedWorktree.facts?.degradedFrom) ?? 'workspace-write';
+    if (rec.workspaceId === null) {
+      rec.workspaceId = nonBlank(persistedWorktree.facts?.workspaceId);
+    }
     rec.dshSessionId = `${sessionId}-wt`;
     const lockedCwd = nonBlank(persistedWorktree.facts?.cwd);
     if (lockedCwd !== null) {
@@ -872,14 +877,33 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
     registry.publish();
     throw new HubRequestError('session is closed', { status: 409, code: 'SESSION_CLOSED' });
   }
-  handleRef.current = handle;
-  rec.handle = handle;
-  rec.turns = await countSettledTurnsAsync(handle?.agent?.session);
-  rec.preset = (await resolvePersistedSessionPresetAsync(handle?.agent?.session)) ?? rec.preset ?? null;
-  rec.lastActiveAt = Date.now();
-  if (persistedWorktree !== null) rec.recoveredDegradation = true;
-  registry.persistentSessions.set(sessionId, rec);
-  return rec;
+  try {
+    if (registry.ctx.get('agentTeams') !== undefined) {
+      await disableAgentTeamAfterCreate(registry, handle?.agent);
+    }
+    const resumedSession = handle?.agent?.session;
+    const events = await readSessionEvents(resumedSession);
+    if (registry.closedSessions.has(sessionId)) {
+      await registry.disposeJobHandle(null, handle);
+      registry.publish();
+      throw new HubRequestError('session is closed', { status: 409, code: 'SESSION_CLOSED' });
+    }
+    handleRef.current = handle;
+    rec.handle = handle;
+    rec.turns = countTurnEnds(events);
+    rec.preset = findPersistedSessionPreset(events, resumedSession) ?? rec.preset ?? null;
+    rec.lastActiveAt = Date.now();
+    if (persistedWorktree !== null) rec.recoveredDegradation = true;
+    registry.persistentSessions.set(sessionId, rec);
+    return rec;
+  } catch (err) {
+    handleRef.current = null;
+    if (rec.handle === handle) rec.handle = null;
+    if (err instanceof HubRequestError) throw err;
+    await registry.disposeJobHandle(null, handle);
+    registry.publish();
+    throw fail(err?.message ?? String(err));
+  }
 }
 
 /** Remember a closed id so no later turn (or restart recovery) revives it. */

@@ -235,16 +235,37 @@ export async function disableAgentTeamAfterCreate(registry, agent) {
  */
 export async function attachWorkspaceSession(registry, { cwd, sessionId, workspaceId, isLive = () => true }) {
   try {
+    if (!isLive()) return;
     const wsRegistry = registry.ctx.get('workspaceRegistry');
     if (wsRegistry === undefined) return;
     const requestedId = nonBlank(workspaceId);
     let ws = null;
     if (requestedId !== null && typeof wsRegistry.get === 'function') {
-      ws = await wsRegistry.get(requestedId);
-      if (!ws) {
+      let getFailed = false;
+      try {
+        ws = await wsRegistry.get(requestedId);
+      } catch (getErr) {
+        getFailed = true;
+        ws = null;
+        registry.ctx.logger?.warn?.(
+          `dsh-crew: workspace_id ${requestedId} lookup failed (${getErr?.message ?? getErr}); falling back to resolveByPath(${cwd})`,
+        );
+      }
+      if (!ws && !getFailed) {
         registry.ctx.logger?.warn?.(
           `dsh-crew: workspace_id ${requestedId} not found in workspaceRegistry; falling back to resolveByPath(${cwd})`,
         );
+      }
+      if (ws && isLive()) {
+        try {
+          await ws.attachSession(sessionId);
+          return;
+        } catch (attachErr) {
+          registry.ctx.logger?.warn?.(
+            `dsh-crew: workspace_id ${requestedId} attachSession failed (${attachErr?.message ?? attachErr}); falling back to resolveByPath(${cwd})`,
+          );
+          ws = null;
+        }
       }
     }
     if (!ws && isLive()) {
@@ -368,7 +389,7 @@ export async function spawnOneShot(registry, {
 
   /** @type {JobRecord} */
   const job = {
-    id, sessionId, tier, model: resolvedModel, provider: resolvedProvider, effort: resolvedEffort, task, source, cwd: cwdPath,
+    id, sessionId, _sessionIds: new Set([sessionId]), tier, model: resolvedModel, provider: resolvedProvider, effort: resolvedEffort, task, source, cwd: cwdPath,
     permission: perm.permission,
     effective_sandbox_mode: perm.effective_sandbox_mode,
     preset: effectivePreset,
@@ -576,6 +597,7 @@ export async function spawnOneShot(registry, {
       }
       const retrySessionId = `session-${randomUUID()}`;
       job.sessionId = retrySessionId;
+      job._sessionIds?.add(retrySessionId);
       job.worktree_path = createdWt.worktreePath;
       job.isolation = 'git-worktree';
       job.degraded_from = perm.effective_sandbox_mode;

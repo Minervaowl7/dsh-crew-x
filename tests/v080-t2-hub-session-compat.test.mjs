@@ -610,3 +610,192 @@ test('T2/3.3: readSessionEvents, syncApprovalPolicy, and recoverPersistentSessio
     await registry.dispose();
   });
 });
+
+
+// ---------- T2 audit regression tests ----------
+
+test('T2-audit: workspace/session-stop handles real DSH 0.4 singular { sessionId } payload', async () => {
+  await withIsolatedHome(async (homeDir) => {
+    const host = makeFakeAgentHost();
+    const dispose = await apply(host.ctx);
+    try {
+      const rPers = await host.callRoute('/_dsh/dsh-crew/jobs', 'POST', {
+        task: 'persistent singular stop',
+        cwd: homeDir,
+        permission: 'read-only',
+        persistent: true,
+      });
+      assert.equal(rPers.status, 200);
+      const sessionId = rPers.json.job.sessionId;
+      await host.callRoute(`/_dsh/dsh-crew/jobs/${encodeURIComponent(rPers.json.job.id)}?wait=5`, 'GET');
+
+      // Real DSH 0.4 emits { sessionId } (singular), not { sessionIds: [...] }
+      await host.emitHostEvent('workspace/session-stop', { sessionId });
+
+      const sessList = await host.callRoute('/_dsh/dsh-crew/sessions', 'GET');
+      assert.equal(sessList.json.sessions.length, 0, 'singular { sessionId } payload must close matching persistent session');
+      const handle = host.createdHandles.find((h) => h.sessionId === sessionId);
+      assert.equal(handle?.disposed, 1);
+    } finally {
+      await dispose();
+    }
+  });
+});
+
+test('T2-audit: workspace/session-stop during in-flight recoverPersistentSession tombstones and disposes handle instead of reviving', async () => {
+  await withIsolatedHome(async (homeDir) => {
+    let releaseResume;
+    const resumeGate = new Promise((resolve) => { releaseResume = resolve; });
+    const resumeSession = {
+      header: { cwd: homeDir, agentPreset: 'standard' },
+      async readEvents() {
+        return [{ type: 'turn/end', data: {} }];
+      },
+    };
+    const host = makeFakeAgentHost({ resumeSession });
+    const origResume = host.ctx.agents.resume;
+    host.ctx.agents.resume = async (opts) => {
+      await resumeGate;
+      return origResume(opts);
+    };
+
+    const registry = new WorkerRegistry(host.ctx, host.noopShard, {
+      reaperIntervalMs: 0,
+      offloadReports: false,
+      closedSessionsFile: null,
+    });
+    registry.getConfig = () => ({ default_tier: 'flash', default_effort: 'high' });
+
+    const resumePromise = registry.recoverPersistentSession('session-in-flight-stop', { cwd: homeDir });
+    // Emit stop while agents.resume is still pending (record is in resumeInFlight, not persistentSessions)
+    await registry.handleWorkspaceSessionStop({ sessionId: 'session-in-flight-stop' });
+    releaseResume();
+
+    await assert.rejects(
+      resumePromise,
+      (err) => err?.code === 'SESSION_CLOSED',
+      'resume interrupted by workspace/session-stop must fail with SESSION_CLOSED',
+    );
+    assert.equal(registry.persistentSessions.has('session-in-flight-stop'), false);
+    assert.equal(registry.closedSessions.has('session-in-flight-stop'), true);
+    assert.equal(host.createdHandles[0]?.disposed, 1, 'late resumed handle must be disposed');
+  });
+});
+
+test('T2-audit: workspace/session-stop skips persistent session already in closing state (preserves Seam B visibility)', async () => {
+  await withIsolatedHome(async (homeDir) => {
+    const host = makeFakeAgentHost();
+    const registry = new WorkerRegistry(host.ctx, host.noopShard, {
+      reaperIntervalMs: 0,
+      offloadReports: false,
+      closedSessionsFile: null,
+    });
+    registry.getConfig = () => ({ default_tier: 'flash', default_effort: 'high' });
+
+    const job = await registry.spawnPersistentSession({
+      task: 'closing visibility test',
+      cwd: homeDir,
+      permission: 'read-only',
+    });
+    await job.promise;
+
+    const rec = registry.persistentSessions.get(job.sessionId);
+    let releaseDispose;
+    const origDispose = rec.handle.dispose.bind(rec.handle);
+    rec.handle.dispose = () => new Promise((resolve) => {
+      releaseDispose = () => { void origDispose(); resolve(); };
+    });
+
+    const firstClose = registry.closePersistentSession(job.sessionId, { reason: 'manual' });
+    assert.equal(rec.status, 'closing');
+
+    // Second stop while first close is still disposing handle must NOT delete rec prematurely
+    await registry.handleWorkspaceSessionStop({ sessionId: job.sessionId });
+    assert.equal(registry.persistentSessions.get(job.sessionId)?.status, 'closing');
+
+    releaseDispose();
+    await firstClose;
+    assert.equal(registry.persistentSessions.has(job.sessionId), false);
+  });
+});
+
+test('T2-audit: recoverPersistentSessionOnce disposes handle when post-resume readEvents() rejects', async () => {
+  await withIsolatedHome(async (homeDir) => {
+    let calls = 0;
+    const flakySession = {
+      header: { cwd: homeDir, agentPreset: 'standard' },
+      async readEvents() {
+        calls += 1;
+        if (calls === 1) return []; // succeeds inside setup
+        throw new Error('disk-read-boom'); // fails post-resume
+      },
+    };
+    const host = makeFakeAgentHost({ resumeSession: flakySession });
+    const registry = new WorkerRegistry(host.ctx, host.noopShard, {
+      reaperIntervalMs: 0,
+      offloadReports: false,
+      closedSessionsFile: null,
+    });
+    registry.getConfig = () => ({ default_tier: 'flash', default_effort: 'high' });
+
+    await assert.rejects(
+      registry.recoverPersistentSessionOnce('session-read-fail', { cwd: homeDir }),
+      (err) => err?.code === 'SESSION_RESUME_FAILED',
+    );
+    assert.equal(registry.persistentSessions.has('session-read-fail'), false);
+    assert.equal(host.createdHandles[0]?.disposed, 1, 'live handle must be disposed when post-resume readEvents() fails');
+  });
+});
+
+test('T2-audit: attachWorkspaceSession falls back to resolveByPath(cwd) when wsRegistry.get throws or explicit ws.attachSession rejects', async () => {
+  await withIsolatedHome(async (homeDir) => {
+    const calls = { resolveByPath: [], attach: [] };
+    const fallbackWs = { id: 'ws-fallback', async attachSession(sid) { calls.attach.push({ ws: 'ws-fallback', sid }); } };
+    const strictWs = {
+      id: 'ws-strict',
+      async attachSession() { throw new Error('session cwd mismatch'); },
+    };
+
+    const workspaceRegistry = {
+      async get(id) {
+        if (id === 'ws-throws') throw new Error('get-exploded');
+        if (id === 'ws-strict') return strictWs;
+        return null;
+      },
+      async resolveByPath(cwd) {
+        calls.resolveByPath.push(cwd);
+        return fallbackWs;
+      },
+      async create() {
+        return fallbackWs;
+      },
+    };
+
+    const host = makeFakeAgentHost({ workspaceRegistry });
+    const registry = new WorkerRegistry(host.ctx, host.noopShard, {
+      reaperIntervalMs: 0,
+      offloadReports: false,
+      closedSessionsFile: null,
+    });
+    registry.getConfig = () => ({ default_tier: 'flash', default_effort: 'high' });
+
+    const j1 = await registry.spawnOneShot({
+      task: 'ws get throws',
+      cwd: homeDir,
+      permission: 'read-only',
+      workspace_id: 'ws-throws',
+    });
+    await j1.promise;
+    assert.deepEqual(calls.attach.at(-1), { ws: 'ws-fallback', sid: j1.sessionId });
+
+    const j2 = await registry.spawnOneShot({
+      task: 'ws attachSession rejects',
+      cwd: homeDir,
+      permission: 'read-only',
+      workspace_id: 'ws-strict',
+    });
+    await j2.promise;
+    assert.deepEqual(calls.attach.at(-1), { ws: 'ws-fallback', sid: j2.sessionId });
+    assert.equal(calls.resolveByPath.length, 2);
+  });
+});

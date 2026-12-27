@@ -199,6 +199,7 @@ export interface BlockedAction {
 export interface JobRecord {
   id: string;
   sessionId?: string;
+  _sessionIds?: Set<string>;
   tier: string;
   model: string;
   provider?: string;
