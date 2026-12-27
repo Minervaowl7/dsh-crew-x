@@ -43,21 +43,21 @@ import { isValidHubJobId, validateReportDir } from './mcp/dispatch-helpers.mjs';
 
 const server = new McpServer({ name: 'dsh-crew-x', version: '0.7.1' });
 
-const tierSchema = z.string().min(1).optional().describe('Worker model tier ("flash", "pro", or a configured custom tier id; custom tiers require explicit opt-in from the user). flash = mechanical, well-scoped work (single-file edits, lookups, formatting); pro = multi-file changes, debugging, design judgment. Omit to use the session default. Ignored when worker= is set.');
-const effortSchema = z.enum(['off', 'high', 'max']).optional().describe('Reasoning effort for the worker. Omit to use the session default. With worker= it only applies when passed explicitly and the profile supports it (agy maps to low/medium/high).');
-const workerSchema = z.string().optional().describe('Named CLI worker profile (e.g. "agy" or "grok"). Explicit opt-in only: set it when the user explicitly asks for that external coding CLI, never as a default. When set, dispatch bypasses tier/mode, runs with permission bypass, rejects explicit permission arguments, and runs the task through that CLI; the profile pins backend×model×effort. See dsh_worker_config output, worker_profiles field, for the available profiles.');
-const allowConcurrentCwdSchema = z.boolean().optional().describe('Allow this dispatch even though another running worker already holds the same cwd (workspace) lock. Default false: concurrent writers corrupt a shared repo, so the second dispatch is refused with the holder info instead of queueing. Set true only for read-only tasks (defaults permission to "read-only" and rejects non-read-only permissions).');
-const permissionSchema = z.enum(PERMISSIONS).optional().describe('Per-task DSH sandbox permission: "read-only" (no writes, skips Windows ACL grants; default when allow_concurrent_cwd=true), "workspace-write" (default when allow_concurrent_cwd=false; read/write inside cwd), "auto" (workspace-write with temporary git worktree fallback on Windows ACL failure), "full-access" (explicit opt-in only -> danger-full-access).');
-const presetSchema = z.string().optional().describe('Optional hub-mode agent preset id for this task (overrides session preset_readonly / preset_flash / preset_pro).');
-const inlineLimitSchema = z.number().int().positive().optional().describe('Override the inline output-token threshold (default 1500 tokens; char threshold scales proportionally as round(inline_limit * 4000 / 1500), default 4000 chars). Outputs exceeding the threshold are offloaded to report_path with only summary + stats returned unless full_reply=true.');
-const fullReplySchema = z.boolean().optional().describe('When true, keep the full result text inline even when offloaded to report_path or when the job failed.');
+const tierSchema = z.string().min(1).optional().describe('flash|pro|custom (opt-in)');
+const effortSchema = z.enum(['off', 'high', 'max']).optional().describe('agy:low/med/high');
+const workerSchema = z.string().optional().describe('CLI agy|grok (no perm)');
+const allowConcurrentCwdSchema = z.boolean().optional().describe('def:false; ro only');
+const permissionSchema = z.enum(PERMISSIONS).optional().describe('full-access=opt-in');
+const presetSchema = z.string().optional().describe('Hub preset');
+const inlineLimitSchema = z.number().int().positive().optional().describe('def:1500 tok');
+const fullReplySchema = z.boolean().optional().describe('Full body');
 
 // ---------- execution primitives shared by the dispatch tools ----------
-const stallTimeoutSecSchema = z.number().int().min(0).max(7200).optional().describe('Seconds without session/event or meaningful agent/assistant-stream progress before aborting a stalled worker (default 180; 0 disables; MCP max 7200s, internal hub clamp 86400s).');
-const onApprovalSchema = z.enum(['abort', 'wait', 'deny']).optional().describe('Policy when DSH emits approval/asked: "abort" (default) fails fast with stopReason="approval_required"; "deny" pins DSH approval/policy="never" so escalations auto-reject in-band and the worker continues with allowed tools; "wait" keeps waiting.');
-const maxStepsSchema = z.number().int().positive().nullable().optional().describe('Hard cap on agent steps (null = unlimited, default null). Exceeding stops cleanly with stopReason="budget_exceeded".');
-const maxOutputTokensSchema = z.number().int().positive().nullable().optional().describe('Hard cap on cumulative output tokens (null = unlimited, default null). Exceeding stops cleanly with stopReason="budget_exceeded".');
-const inlineMaxCharsSchema = z.number().int().min(-1).optional().describe('Inline result char threshold (default 50000; 0 = always offload with heading index; -1 = keep full body inline and skip disk write for done jobs; non-done jobs still write a diagnostic report).');
+const stallTimeoutSecSchema = z.number().int().min(0).max(7200).optional().describe('def:180; 0=off');
+const onApprovalSchema = z.enum(['abort', 'wait', 'deny']).optional().describe('def:abort');
+const maxStepsSchema = z.number().int().positive().nullable().optional();
+const maxOutputTokensSchema = z.number().int().positive().nullable().optional();
+const inlineMaxCharsSchema = z.number().int().min(-1).optional().describe('0=offload,-1=full');
 
 // Session-level configuration: re-reads global config on each dispatch and
 // layers explicit per-session overrides from `dsh_worker_config` on top.
@@ -120,7 +120,8 @@ const swarmSharedShape = {
   tier: tierSchema,
   effort: effortSchema,
   worker: workerSchema,
-  cwd: z.string().optional().describe('Workspace directory for the worker. Relative paths resolve against the caller workspace; omit for the current workspace.'),
+  cwd: z.string().optional(),
+  workspace_id: z.string().min(1).optional().describe('Workspace v3 id'),
   timeout_seconds: z.number().int().positive().max(7200).optional(),
   allow_concurrent_cwd: allowConcurrentCwdSchema,
   permission: permissionSchema,
@@ -138,19 +139,19 @@ const swarmSharedShape = {
 // by presence rather than stripped by Zod. Undocumented provider/model overrides
 // are explicitly rejected in Phase 0 (M-03).
 const swarmTaskItemSchema = z.object({
-  task: z.string().min(1).describe('Self-contained task for this worker'),
+  task: z.string().min(1),
   ...swarmSharedShape,
 }).passthrough();
 
 const swarmWorkerShape = {
-  task: z.string().min(1).optional().describe('One self-contained task; mutually exclusive with tasks'),
-  wait: z.boolean().optional().describe('false = enqueue and return job ids (default); true = wait for settlement. Persistent turns default to true.'),
+  task: z.string().min(1).optional(),
+  wait: z.boolean().optional().describe('def:false; persist=true'),
   // Shared fields precede tasks so JSON Schema anchors reusable definitions at
   // the top level; task items reference them instead of making top-level $refs.
   ...swarmSharedShape,
-  tasks: z.array(swarmTaskItemSchema).optional().describe('Non-empty batch; each item may override the shared dispatch defaults'),
-  persistent: z.boolean().optional().describe('Single-task hub mode only: create a reusable persistent session. Requires wait:true (the default for this mode).'),
-  session_id: z.string().optional().describe('Single-task hub mode only: append the next turn to this persistent session. Requires wait:true (the default for this mode).'),
+  tasks: z.array(swarmTaskItemSchema).optional(),
+  persistent: z.boolean().optional().describe('Create session'),
+  session_id: z.string().optional().describe('Resume session'),
 };
 
 const swarmWorkerSchema = z.object(swarmWorkerShape).passthrough();
@@ -164,14 +165,14 @@ const dispatchSwarmWorker = createSwarmDispatcher({
 });
 
 server.registerTool('dsh_swarm_worker', {
-  title: 'Dispatch one DSH worker or a swarm',
-  description: 'Dispatch one self-contained task with task, or a batch with tasks[]. Each batch item may override tier, effort, worker, cwd, permission, preset, execution budgets and inline-result defaults. wait:false (default) enqueues and returns jobs, job_ids and (for hub jobs) a ready-to-run watch_cmd; wait:true waits in bounded slices and returns results. All items are validated and their cwd locks reserved before anything starts, so a bad item or a same-cwd double-write refuses the whole batch. worker= names an explicitly requested external CLI ("agy" | "grok"), bypasses model tiers, needs no Hub, and rejects explicit permission arguments (both CLIs run with permission bypass). Direct provider/model overrides are rejected on dsh_swarm_worker; select an allowed tier instead (every DSH route must be in the globally configured allow list). DSH model-route dispatches require a reachable DSH Hub (no standalone DSH fallback; start DSH Desktop / a DSH Web Hub or enable hub_auto_start). persistent:true or session_id is single-task, hub-only and blocking (wait:true by default); persistent arguments on a batch, with explicit wait:false, with external CLI workers, or while persistent_sessions is disabled are refused. Persistent sessions never auto-escalate. Batch waits never auto-escalate individual flash failures to pro. A single failed blocking flash task may retry once on pro only when that route is allowed. Close finished persistent sessions with dsh_session_close.',
+  title: 'Dispatch worker(s)',
+  description: 'Dispatch task or tasks[] (atomic cwd-lock). wait:false->job_ids/watch_cmd; wait:true waits. worker="agy"|"grok" skips Hub/tiers, rejects permission=. No provider/model overrides. persistent/session_id: single hub-only blocking turn. Close via dsh_session_close.',
   inputSchema: swarmWorkerSchema,
 }, dispatchSwarmWorker);
 
 server.registerTool('dsh_worker_probe', {
-  title: 'Probe a configured worker model route',
-  description: 'Explicitly test one provider/model pair already configured in dsh-crew-x with a small no-op tool-call request. provider/model overrides are resolved together with the selected tier and must exactly match an allowed_bindings pair; unconfigured combinations are refused before any hub request. Requires the hub. Does not start a worker or change bindings; it may consume one model request.',
+  title: 'Probe route',
+  description: 'No-op probe for an allowed route via Hub (never auto-starts).',
   inputSchema: { tier: z.string().min(1).optional(), provider: z.string().optional(), model: z.string().optional() },
 }, async ({ tier, provider, model }) => {
   try {
@@ -220,40 +221,41 @@ server.registerTool('dsh_worker_probe', {
 const BINDING_OVERRIDE_KEYS = ['flash_provider', 'flash_model', 'pro_provider', 'pro_model'];
 
 server.registerTool('dsh_worker_config', {
-  title: 'Session worker configuration',
-  description: 'Read or update session-level worker settings: enable/disable dispatch, defaults, mode, tier policy, escalation, presets, report_dir, execution budgets and persistent sessions. flash/pro provider/model overrides must resolve to exact provider/model pairs in the current global allowed_bindings (custom_tiers cannot be created or modified from MCP); they are validated atomically before session state changes. available_providers describes host routes but is NOT permission to use them. Call with no arguments to read. reset:true restores global defaults. Session-only.',
+  title: 'Worker config',
+  description: 'Read/set session-only config (reset:true restores globals). provider/model must match allowed_bindings ("" clears). Folds available_providers unless include_providers:true. Never auto-starts.',
   inputSchema: {
-    enabled: z.boolean().optional().describe('false = refuse all worker dispatch this session'),
+    enabled: z.boolean().optional(),
     default_tier: z.enum(['flash', 'pro']).optional(),
     default_effort: z.enum(['off', 'high', 'max']).optional(),
-    mode: z.enum(['auto', 'hub']).optional().describe('Where DSH worker sessions run: "auto" (default) picks a reachable DSH Hub, following hub_target/hub_auto_start, and fails closed when none is reachable; "hub" requires a DSH Hub. Standalone DSH execution was retired in v0.6.0. External CLI workers (worker: "agy" | "grok") bypass this setting and never need a Hub.'),
+    mode: z.enum(['auto', 'hub']).optional().describe('def:auto (hub)'),
     default_timeout_seconds: z.number().int().positive().max(7200).optional(),
-    tier_policy: z.enum(['auto', 'flash-only', 'pro-only']).optional().describe('flash-only / pro-only clamp every dispatch to one tier'),
-    escalate_on_failure: z.boolean().optional().describe('retry a failed blocking single flash run once on an allowed pro route'),
-    preset_flash: z.string().optional().describe('hub-mode agent preset for flash workers (preset id, or "default")'),
-    preset_pro: z.string().optional().describe('hub-mode agent preset for pro workers (preset id, or "default")'),
-    preset_readonly: z.string().optional().describe('Optional hub-mode agent preset for permission="read-only" workers (empty string inherits the selected tier preset)'),
-    report_dir: z.string().optional().describe('Relative directory inside worker cwd for offloaded worker reports (rejects absolute paths and ".." segments with INVALID_REPORT_DIR; empty string restores <cwd>/.dsh-reports).'),
-    flash_provider: z.string().optional().describe('Provider for flash. The final provider/model pair must match allowed_bindings; empty string clears this session override and is validated too.'),
-    flash_model: z.string().optional().describe('Model for flash. The final provider/model pair must match allowed_bindings; empty string clears this session override and is validated too.'),
-    pro_provider: z.string().optional().describe('Provider for pro. The final provider/model pair must match allowed_bindings; empty string clears this session override and is validated too.'),
-    pro_model: z.string().optional().describe('Model for pro. The final provider/model pair must match allowed_bindings; empty string clears this session override and is validated too.'),
-    origin_depth_limit: z.number().int().min(1).max(32).optional().describe('Max worker→worker origin-chain depth (default 3).'),
+    tier_policy: z.enum(['auto', 'flash-only', 'pro-only']).optional(),
+    escalate_on_failure: z.boolean().optional().describe('flash->pro once'),
+    preset_flash: z.string().optional(),
+    preset_pro: z.string().optional(),
+    preset_readonly: z.string().optional().describe('""=tier preset'),
+    report_dir: z.string().optional().describe('rel dir; no ".."'),
+    flash_provider: z.string().optional(),
+    flash_model: z.string().optional(),
+    pro_provider: z.string().optional(),
+    pro_model: z.string().optional(),
+    origin_depth_limit: z.number().int().min(1).max(32).optional().describe('def:3'),
     stall_timeout_sec: stallTimeoutSecSchema,
     on_approval: onApprovalSchema,
     max_steps: maxStepsSchema,
     max_output_tokens: maxOutputTokensSchema,
     inline_max_chars: inlineMaxCharsSchema,
-    persistent_sessions: z.boolean().optional().describe('Enable opt-in persistent DSH sessions (default false; global config value otherwise).'),
+    persistent_sessions: z.boolean().optional().describe('def:false'),
     // ---------- hub routing (v0.4.0) ----------
-    hub_target: z.enum(['auto', 'desktop', 'web']).optional().describe('Preferred DSH hub target: "auto" (desktop first, then managed web), "desktop" (non-managed only, never auto-starts), or "web" (managed headless web hub or explicit DSHPLUGIN_CREW_HUB only — never routes to Desktop or hub_url).'),
-    hub_auto_start: z.boolean().optional().describe('Auto-start a managed headless web hub on demand when no hub is reachable (default true).'),
-    hub_idle_shutdown_sec: z.number().int().min(0).max(86400).optional().describe('Idle self-shutdown timeout in seconds for an auto-started managed web hub (default 300; 0 disables).'),
-    hub_profile: z.string().min(1).max(64).regex(HUB_PROFILE_RE, HUB_PROFILE_ERROR).refine(isValidHubProfile, HUB_PROFILE_ERROR).optional().describe('DSH profile passed to `dsh --profile <name> --no-open --port 0` when auto-starting a managed web hub (default "web"; 1..64 chars matching [A-Za-z0-9_][A-Za-z0-9._-]*, no "..").'),
-    hub_boot_timeout_sec: z.number().int().min(1).max(120).optional().describe('Boot timeout in seconds when waiting for an auto-started managed web hub (default 60).'),
-    reset: z.boolean().optional().describe('true = restore all global defaults first; the draft is validated before committing'),
+    hub_target: z.enum(['auto', 'desktop', 'web']).optional().describe('web=managed/env'),
+    hub_auto_start: z.boolean().optional().describe('def:true'),
+    hub_idle_shutdown_sec: z.number().int().min(0).max(86400).optional().describe('def:300; 0=off'),
+    hub_profile: z.string().min(1).max(64).regex(HUB_PROFILE_RE, HUB_PROFILE_ERROR).refine(isValidHubProfile, HUB_PROFILE_ERROR).optional().describe('def:web; no ".."'),
+    hub_boot_timeout_sec: z.number().int().min(1).max(120).optional().describe('def:60'),
+    include_providers: z.boolean().optional().describe('def:false; full list'),
+    reset: z.boolean().optional().describe('Restore globals'),
   },
-}, async ({ reset, ...patch }) => {
+}, async ({ reset, include_providers, ...patch }) => {
   syncSessionConfig();
   const draftOverrides = reset ? {} : { ...sessionOverrides };
   for (const [key, value] of Object.entries(patch)) {
@@ -317,40 +319,62 @@ server.registerTool('dsh_worker_config', {
   } catch (err) {
     maxPermissionError = err?.message ?? String(err);
   }
-  return text({
-    ...sessionConfig,
-    custom_tiers: customTiers,
-    ...(customTiers.length > 0
-      ? { custom_tiers_note: 'Default dispatches use flash/pro only; custom_tiers require an explicit user request (explicit_opt_in: true) naming the custom tier id.' }
-      : {}),
-    hub_reachable: reachable,
-    hub_url: activeHubUrl,
-    active_hub_kind: resolved?.kind ?? null,
-    ...(hubDiagnostics.length > 0 ? { hub_diagnostics: hubDiagnostics } : {}),
-    bindings,
-    allowed_bindings: configuredBindings(globalConfig),
-    available_providers: available,
-    ...(providersUnavailable
-      ? { providers_note: 'The hub /providers endpoint failed transiently, so configured provider ids could not be verified.' }
-      : (available === null && customRoutes.length > 0
-        ? { providers_note: 'The hub is not reachable, so configured provider ids could not be checked against DSH. A route DSH does not know will fail at dispatch, not here.' }
-        : {})),
-    ...(unknown.length > 0
-      ? { providers_warning: `DSH has no provider route named ${unknownProviders.join(', ')} (bound to: ${unknownTiers.join(', ')}). Configure it in DSH first, or these dispatches will fail.` }
-      : {}),
-    ...(customRoutes.length > 0
-      ? { route_caveat: 'Appearing in available_providers only means an adapter is registered, NOT that it can run a worker. Measured: a route registered purely to re-route another provider fails a dispatch with "registration.adapter.prepareCall is not a function". Probe the configured route with dsh_worker_probe; a successful probe is one observation, not a permanent capability guarantee.' }
-      : {}),
-    worker_profiles: listProfiles(),
-    max_permission: maxPermission,
-    ...(maxPermissionError ? { max_permission_warning: maxPermissionError } : {}),
-    origin: { chain: INHERITED_ORIGIN.chain, depth: INHERITED_ORIGIN.depth, depth_limit: depthLimitNow() },
-  });
+  return {
+    content: [{
+      type: 'text',
+      text: JSON.stringify({
+        ...sessionConfig,
+        custom_tiers: customTiers,
+        ...(customTiers.length > 0
+          ? { custom_tiers_note: 'Default dispatches use flash/pro; custom_tiers require explicit_opt_in naming the tier id.' }
+          : {}),
+        hub_reachable: reachable,
+        hub_url: activeHubUrl,
+        active_hub_kind: resolved?.kind ?? null,
+        ...(hubDiagnostics.length > 0 ? { hub_diagnostics: hubDiagnostics } : {}),
+        bindings,
+        allowed_bindings: configuredBindings(globalConfig),
+        ...(include_providers === true
+          ? { available_providers: available }
+          : {
+              available_providers_summary: available === null
+                ? null
+                : {
+                    count: available.length,
+                    ids: available.map((p) => p.id),
+                    hint: 'Pass include_providers: true for full model list.',
+                  },
+            }),
+        ...(providersUnavailable
+          ? { providers_note: 'Hub /providers failed transiently; configured provider ids unverified.' }
+          : (available === null && customRoutes.length > 0
+            ? { providers_note: 'The hub is not reachable, so configured providers could not be checked; unknown routes fail at dispatch.' }
+            : {})),
+        ...(unknown.length > 0
+          ? { providers_warning: `Missing DSH provider ${unknownProviders.join(', ')} (bound: ${unknownTiers.join(', ')}).` }
+          : {}),
+        ...(customRoutes.length > 0
+          ? { route_caveat: 'Registered in available_providers != runnable; verify with dsh_worker_probe.' }
+          : {}),
+        worker_profiles: listProfiles().map(({ name, backend, model, effort, cli }) => ({
+          name,
+          backend,
+          model,
+          effort,
+          cli,
+          permission: 'bypass',
+        })),
+        max_permission: maxPermission,
+        ...(maxPermissionError ? { max_permission_warning: maxPermissionError } : {}),
+        origin: { chain: INHERITED_ORIGIN.chain, depth: INHERITED_ORIGIN.depth, depth_limit: depthLimitNow() },
+      }),
+    }],
+  };
 });
 
 server.registerTool('dsh_worker_status', {
-  title: 'DSH worker status',
-  description: 'List all DSH worker jobs in this session with live progress (turn/step, current tool, token usage) plus the cwd advisory locks (kind: "cwd-lock" entries show which workspace is held by which running job). Use it before dispatching into a busy workspace and to see whether spawned jobs are still running.',
+  title: 'Worker status',
+  description: 'List jobs and cwd-lock entries (never auto-starts).',
   inputSchema: {},
 }, async () => {
   const remoteJobs = await hubRouter.listAndReconcileStatus();
@@ -370,8 +394,8 @@ server.registerTool('dsh_worker_status', {
 });
 
 server.registerTool('dsh_worker_result', {
-  title: 'DSH worker result',
-  description: 'Read the current result of a worker job immediately; this endpoint never waits or polls. Use dsh-watch.mjs (the watch_cmd returned by dsh_swarm_worker) for event-driven completion notification. Settled jobs reuse the Hub settlement summary and report without writing a second report. full_reply=true or inline_max_chars=-1 returns the complete in-memory body; otherwise large done results omit result and non-done results return a bounded preview. If a result seems missing or stale (for example after a hub restart orphaned the job), verify against the working tree and dsh_worker_status.',
+  title: 'Worker result',
+  description: 'Read result now (no poll; use watch_cmd). Reuses Hub report.',
   inputSchema: {
     job_id: z.string(),
     inline_limit: inlineLimitSchema,
@@ -400,8 +424,8 @@ server.registerTool('dsh_worker_result', {
 });
 
 server.registerTool('dsh_worker_cancel', {
-  title: 'Cancel DSH worker',
-  description: 'Cancel a running worker job: terminates its runtime process and releases its cwd lock. Use it when a workspace lock is held by a job that is stuck or no longer needed, so a new dispatch to that cwd can proceed.',
+  title: 'Cancel worker',
+  description: 'Cancel running job and release cwd lock.',
   inputSchema: { job_id: z.string() },
 }, async ({ job_id }) => {
   if (job_id.startsWith('hub-')) {
@@ -418,10 +442,10 @@ server.registerTool('dsh_worker_cancel', {
 });
 
 server.registerTool('dsh_session_close', {
-  title: 'Close DSH persistent session',
-  description: 'Destroy one opt-in persistent DSH session on the hub: its agent, its conversation context and any in-flight turn. Call it when a persistent worker is done for good. Only sessions created with persistent: true can be closed; a closed session_id is tombstoned, so a later turn with it fails with SESSION_CLOSED instead of silently starting fresh. Requires persistent_sessions enabled (else PERSISTENT_SESSIONS_DISABLED).',
+  title: 'Close session',
+  description: 'Close/tombstone persistent session (needs persistent_sessions).',
   inputSchema: {
-    session_id: z.string().describe('The session_id a persistent: true dispatch returned'),
+    session_id: z.string(),
   },
 }, async ({ session_id }) => {
   syncSessionConfig();
