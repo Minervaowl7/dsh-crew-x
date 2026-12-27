@@ -182,6 +182,103 @@ export function unattendedQuestion() {
 }
 
 /**
+ * Isolate worker sessions from DSH 0.4's `agent-team.defaultEnabled` during
+ * `agents.create` setup. No-op on DSH 0.3 where `agentTeams` is absent.
+ *
+ * @param {any} registry
+ * @param {any} agentCtx
+ * @param {any} agent
+ */
+export async function disableAgentTeamInSetup(registry, agentCtx, agent) {
+  if (registry.ctx.get('agentTeams') === undefined) return;
+  try {
+    const session = agent?.session
+      ?? (typeof agentCtx?.get === 'function' ? agentCtx.get('agent')?.session : agentCtx?.agent?.session);
+    if (typeof session?.append === 'function') {
+      await session.append('team/mode', { enabled: false });
+    }
+  } catch (err) {
+    registry.ctx?.logger?.warn?.(
+      `dsh-crew: failed to append team/mode disabled in setup (agentTeams): ${err?.message ?? err}`,
+    );
+  }
+}
+
+/**
+ * Post-create fallback guard for `agent-team.defaultEnabled` when `setup` did
+ * not already disable team mode on the created agent. No-op on DSH 0.3.
+ *
+ * @param {any} registry
+ * @param {any} agent
+ */
+export async function disableAgentTeamAfterCreate(registry, agent) {
+  const agentTeams = registry.ctx.get('agentTeams');
+  if (agentTeams === undefined || agentTeams === null || !agent) return;
+  try {
+    if (typeof agentTeams.isEnabled !== 'function' || agentTeams.isEnabled(agent) === true) {
+      await agentTeams.setEnabled?.(agent, false);
+    }
+  } catch (err) {
+    registry.ctx?.logger?.warn?.(
+      `dsh-crew: failed to disable agentTeams after create: ${err?.message ?? err}`,
+    );
+  }
+}
+
+/**
+ * Attach a worker session to a DSH Workspace v3 entry, honoring an optional
+ * explicit `workspaceId` via `wsRegistry.get` with warn+fallback to
+ * `resolveByPath(cwd)` (and `create(cwd)` if still missing).
+ *
+ * @param {any} registry
+ * @param {{ cwd: string, sessionId: string, workspaceId?: string | null, isLive?: () => boolean }} opts
+ */
+export async function attachWorkspaceSession(registry, { cwd, sessionId, workspaceId, isLive = () => true }) {
+  try {
+    if (!isLive()) return;
+    const wsRegistry = registry.ctx.get('workspaceRegistry');
+    if (wsRegistry === undefined) return;
+    const requestedId = nonBlank(workspaceId);
+    let ws = null;
+    if (requestedId !== null && typeof wsRegistry.get === 'function') {
+      let getFailed = false;
+      try {
+        ws = await wsRegistry.get(requestedId);
+      } catch (getErr) {
+        getFailed = true;
+        ws = null;
+        registry.ctx.logger?.warn?.(
+          `dsh-crew: workspace_id ${requestedId} lookup failed (${getErr?.message ?? getErr}); falling back to resolveByPath(${cwd})`,
+        );
+      }
+      if (!ws && !getFailed) {
+        registry.ctx.logger?.warn?.(
+          `dsh-crew: workspace_id ${requestedId} not found in workspaceRegistry; falling back to resolveByPath(${cwd})`,
+        );
+      }
+      if (ws && isLive()) {
+        try {
+          await ws.attachSession(sessionId);
+          return;
+        } catch (attachErr) {
+          registry.ctx.logger?.warn?.(
+            `dsh-crew: workspace_id ${requestedId} attachSession failed (${attachErr?.message ?? attachErr}); falling back to resolveByPath(${cwd})`,
+          );
+          ws = null;
+        }
+      }
+    }
+    if (!ws && isLive()) {
+      ws = await wsRegistry.resolveByPath(cwd);
+      if (!ws && isLive()) ws = await wsRegistry.create(cwd);
+    }
+    if (isLive() && ws) await ws.attachSession(sessionId);
+  } catch (err) {
+    registry.ctx.logger?.warn?.(`dsh-crew: workspace attach failed for ${cwd}: ${err?.message ?? err}`);
+  }
+}
+
+/**
  * Dispatch one ephemeral (one-shot) worker job.
  *
  * @param {any} registry
@@ -217,6 +314,8 @@ export async function spawnOneShot(registry, {
   inlineMaxChars,
   inline_limit,
   inlineLimit,
+  workspace_id,
+  workspaceId,
 } = {}) {
   // Validate task up front before registering in registry.jobs or calling
   // publish()/clipTask(), preventing anonymous DoS crashes (H-06).
@@ -254,6 +353,7 @@ export async function spawnOneShot(registry, {
   // One canonical form for the job, the advisory lock and the workspace
   // lookup: D:/x and D:\x must map to the same workspace on Windows.
   const cwdPath = canonicalCwd(cwd);
+  const resolvedWorkspaceId = nonBlank(workspaceId) ?? nonBlank(workspace_id);
   await registry.ctx.get('loader')?.await();
 
   const id = `hub-${registry.nextId++}-${Date.now().toString(36)}`;
@@ -289,7 +389,7 @@ export async function spawnOneShot(registry, {
 
   /** @type {JobRecord} */
   const job = {
-    id, sessionId, tier, model: resolvedModel, provider: resolvedProvider, effort: resolvedEffort, task, source, cwd: cwdPath,
+    id, sessionId, _sessionIds: new Set([sessionId]), tier, model: resolvedModel, provider: resolvedProvider, effort: resolvedEffort, task, source, cwd: cwdPath,
     permission: perm.permission,
     effective_sandbox_mode: perm.effective_sandbox_mode,
     preset: effectivePreset,
@@ -359,9 +459,12 @@ export async function spawnOneShot(registry, {
           model: selection.model,
           ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
         },
-        setup: async (agentCtx) => {
+        setup: async (agentCtx, agent) => {
           installModelSelection(agentCtx, { current: selection, assembled: undefined });
           if (presets !== undefined) await presets.mount(agentCtx, presetId);
+          if (registry.ctx.get('agentTeams') !== undefined) {
+            await disableAgentTeamInSetup(registry, agentCtx, agent);
+          }
           installWorkerQuestionHandoff(agentCtx, job, () => registry.publish());
           installAgentEventListeners(registry, agentCtx, {
             getJob: () => (attemptActive ? job : null),
@@ -371,14 +474,17 @@ export async function spawnOneShot(registry, {
       });
       job.handle = handle;
       if (await bailIfAborted()) return { aclFailed: false };
+      if (registry.ctx.get('agentTeams') !== undefined) {
+        await disableAgentTeamAfterCreate(registry, handle?.agent);
+      }
       try {
-        const wsRegistry = registry.ctx.get('workspaceRegistry');
-        if (wsRegistry !== undefined) {
-          let ws = await wsRegistry.resolveByPath(attemptCwd);
-          if (isJobLive(job)) {
-            if (!ws) ws = await wsRegistry.create(attemptCwd);
-            if (isJobLive(job) && ws) await ws.attachSession(attemptSessionId);
-          }
+        if (registry.ctx.get('workspaceRegistry') !== undefined) {
+          await attachWorkspaceSession(registry, {
+            cwd: attemptCwd,
+            sessionId: attemptSessionId,
+            workspaceId: resolvedWorkspaceId,
+            isLive: () => isJobLive(job),
+          });
         }
       } catch (err) {
         registry.ctx.logger?.warn?.(`dsh-crew: workspace attach failed for ${attemptCwd}: ${err?.message ?? err}`);
@@ -491,6 +597,7 @@ export async function spawnOneShot(registry, {
       }
       const retrySessionId = `session-${randomUUID()}`;
       job.sessionId = retrySessionId;
+      job._sessionIds?.add(retrySessionId);
       job.worktree_path = createdWt.worktreePath;
       job.isolation = 'git-worktree';
       job.degraded_from = perm.effective_sandbox_mode;
