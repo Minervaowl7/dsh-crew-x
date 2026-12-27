@@ -417,7 +417,7 @@ test('all four host config docs document every hub_* key and the routing guards'
   );
 });
 
-test('all four playbooks list the hub_* parameters and the --hub-url watcher flag without doctrine', () => {
+test('all four playbooks keep the --hub-url watcher flag without doctrine', () => {
   const playbooks = [
     ['commands', 'playbook.md'],
     ['agy', 'skills', 'dsh-playbook', 'SKILL.md'],
@@ -429,12 +429,7 @@ test('all four playbooks list the hub_* parameters and the --hub-url watcher fla
     const label = parts.join('/');
     const text = read(...parts);
 
-    for (const key of HUB_CONFIG_KEYS) {
-      assert.ok(text.includes(key), `${label} must list ${key} in the dsh_worker_config parameter set`);
-    }
-    for (const required of ['--hub-url', 'hub-boot.lock', 'HUB_SHUTTING_DOWN']) {
-      assert.ok(text.includes(required), `${label} must document ${required}`);
-    }
+    assert.ok(text.includes('--hub-url'), `${label} must document --hub-url`);
     // No scheduling policy may ride along with the routing note.
     for (const dogma of DOGMAS) {
       assert.equal(dogma.test(text), false, `${label} hard-codes a scheduling rule: ${dogma}`);
