@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { installWorkerQuestionHandoff } from '../src/worker-question.mjs';
 test('an unresolved question stops the runtime and remains visible to the caller', async () => {
   let handler, disposed = 0, published = 0;
-  const ctx = { on(name, h, prepend) { assert.equal(name, 'user-questions/request'); assert.equal(prepend, true); handler = h; } };
+  const ctx = { on(name, h, prepend) { assert.equal(name, 'user-questions/request'); assert.deepEqual(prepend, { prepend: true }); handler = h; } };
   const job = { status: 'running', handle: { dispose() { disposed++; } } };
   installWorkerQuestionHandoff(ctx, job, () => published++);
   await assert.rejects(handler({ questions: [{ id: 'overwrite', question: 'Overwrite existing file?', options: [{ label: 'Yes' }, { label: 'No' }] }] }), /no option was selected automatically/);
@@ -15,7 +15,7 @@ test('an unresolved question stops the runtime and remains visible to the caller
 test('a persistent job cancels only the turn and keeps its reusable handle', async () => {
   let handler, disposed = 0, published = 0;
   const cancels = [];
-  const ctx = { on(name, h, prepend) { assert.equal(name, 'user-questions/request'); assert.equal(prepend, true); handler = h; } };
+  const ctx = { on(name, h, prepend) { assert.equal(name, 'user-questions/request'); assert.deepEqual(prepend, { prepend: true }); handler = h; } };
   // Persistent sessions pass a getter: the active job may be replaced between
   // turns, so the handler must resolve it at fire time, not at install time.
   let current = null;
@@ -46,7 +46,7 @@ test('a persistent job cancels only the turn and keeps its reusable handle', asy
 
 test('question fields are still truncated to their documented limits', async () => {
   let handler;
-  const ctx = { on(name, h, prepend) { assert.equal(name, 'user-questions/request'); assert.equal(prepend, true); handler = h; } };
+  const ctx = { on(name, h, prepend) { assert.equal(name, 'user-questions/request'); assert.deepEqual(prepend, { prepend: true }); handler = h; } };
   const job = { status: 'running', persistent: true, handle: { agent: { cancel() {} } } };
   installWorkerQuestionHandoff(ctx, () => job, () => {});
   await assert.rejects(handler({
