@@ -12,7 +12,7 @@
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": ">=0.3.0-rc.3 <0.4.0-0"
+    "dsh": ">=0.3.0-rc.3 <0.5.0-0"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -61,6 +61,7 @@
   "exports": {
     ".": "./src/hub/index.mjs",
     "./client": "./lib/client.js",
+    "./icon": "./docs/assets/icon-180.png",
     "./package.json": "./package.json"
   },
   "peerDependencies": {
