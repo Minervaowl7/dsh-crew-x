@@ -429,7 +429,9 @@ test('all four playbooks keep the --hub-url watcher flag without doctrine', () =
     const label = parts.join('/');
     const text = read(...parts);
 
-    assert.ok(text.includes('--hub-url'), `${label} must document --hub-url`);
+    for (const required of ['--hub-url', 'hub-boot.lock', 'HUB_SHUTTING_DOWN']) {
+      assert.ok(text.includes(required), `${label} must document ${required}`);
+    }
     // No scheduling policy may ride along with the routing note.
     for (const dogma of DOGMAS) {
       assert.equal(dogma.test(text), false, `${label} hard-codes a scheduling rule: ${dogma}`);

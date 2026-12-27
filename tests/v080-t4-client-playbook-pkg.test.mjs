@@ -192,6 +192,9 @@ test('T4/3.4: WorkersPanel localizes built-in presets in English/Chinese when tr
         { id: 'minimal', name: 'minimal' }, // trust missing, id fallback -> localize!
         { id: 'cordis', name: '' }, // trust missing, empty name -> localize!
         { id: 'standard', name: 'User Standard Override', trust: 'user' }, // explicit non-system -> preserve!
+        { id: 'standard', name: '  标准模式  ' }, // trust missing, padded built-in name -> localize!
+        { id: 'minimal', name: '   ' }, // trust missing, whitespace-only name -> localize!
+        { id: 'toString', name: '' }, // prototype key -> safe fallback to id!
       ],
     };
 
@@ -250,6 +253,9 @@ test('T4/3.4: WorkersPanel localizes built-in presets in English/Chinese when tr
     assert.equal(optsEn[3].label, 'Minimal mode', 'missing trust + id-matching name must localize to English');
     assert.equal(optsEn[4].label, 'Creator mode', 'missing trust + empty name must localize to English');
     assert.equal(optsEn[5].label, 'User Standard Override', 'explicit trust="user" must preserve user name');
+    assert.equal(optsEn[6].label, 'Standard mode', 'missing trust + padded built-in name must localize');
+    assert.equal(optsEn[7].label, 'Minimal mode', 'missing trust + whitespace-only name must localize');
+    assert.equal(optsEn[8].label, 'toString', 'prototype key id must safely fall back to id');
 
     // Switch locale to zh -> built-in presets localize to Chinese while custom names stay intact
     activeLocale = 'zh';
@@ -261,6 +267,9 @@ test('T4/3.4: WorkersPanel localizes built-in presets in English/Chinese when tr
     assert.equal(optsZh[3].label, '极简模式');
     assert.equal(optsZh[4].label, '创造模式');
     assert.equal(optsZh[5].label, 'User Standard Override');
+    assert.equal(optsZh[6].label, '标准模式');
+    assert.equal(optsZh[7].label, '极简模式');
+    assert.equal(optsZh[8].label, 'toString');
   } finally {
     try { harness?.unmount(); } catch {}
     try { disposeSlot?.(); } catch {}

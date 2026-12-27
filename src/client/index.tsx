@@ -71,20 +71,21 @@ function resolvePresetLabel(
   preset: { id: string; name?: string; trust?: string },
   copy: Copy,
 ): string {
+  const trimmedName = preset.name?.trim() ?? '';
   const localized = Object.hasOwn(copy.builtInPresetNames, preset.id)
     ? copy.builtInPresetNames[preset.id]
     : undefined;
   if (localized) {
     const isSystem = preset.trust === 'system';
-    const isUnflaggedBuiltIn = preset.trust === undefined && (
-      !preset.name
-      || preset.name === preset.id
-      || preset.name === COPY.zh.builtInPresetNames[preset.id]
-      || preset.name === COPY.en.builtInPresetNames[preset.id]
+    const isUnflaggedBuiltIn = preset.trust == null && (
+      !trimmedName
+      || trimmedName === preset.id
+      || trimmedName === COPY.zh.builtInPresetNames[preset.id]
+      || trimmedName === COPY.en.builtInPresetNames[preset.id]
     );
     if (isSystem || isUnflaggedBuiltIn) return localized;
   }
-  return preset.name || preset.id;
+  return trimmedName || preset.id;
 }
 
 function WorkersPanel({ ctx, badgeBridge }: { ctx: DshClientContext; badgeBridge?: BadgeBridge }) {

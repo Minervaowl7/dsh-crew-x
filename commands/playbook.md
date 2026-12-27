@@ -16,7 +16,7 @@ Decision layer only — schemas live in MCP tool definitions. Override defaults 
 | `dsh_worker_status` | Live jobs & `cwd-lock` holders. |
 | `dsh_worker_result` | Instantaneous read (`job_id`, `inline_limit`, `inline_max_chars`, `full_reply`). Never waits or polls. |
 | `dsh_worker_cancel` | Cancel a job/turn and release its `cwd` lock. |
-| `dsh_worker_config` | Get/set defaults (`tier`/`effort`/`mode`/timeouts/presets/`report_dir`/bindings/guards/`inline_max_chars`/`persistent_sessions`/`hub_*`/`reset`); inspect `custom_tiers`, `allowed_bindings`, `max_permission`. |
+| `dsh_worker_config` | Get/set defaults (`default_tier`/`default_effort`/`mode`/`default_timeout_seconds`/presets/`report_dir`/bindings/guards/`inline_max_chars`/`persistent_sessions`/`hub_*`/`reset`); inspect `custom_tiers`, `allowed_bindings`, `max_permission`. |
 | `dsh_worker_probe` | No-op tool-call probe of a bound `provider`/`model` or `tier` (Hub only). |
 | `dsh_session_close` | Destroy persistent `session_id` (`SESSION_CLOSED`). |
 
@@ -80,7 +80,7 @@ The watcher exits with ONE single-line JSON and complete IDs on stdout (under la
 ```
 
 - Event-driven `/jobs/wait` (≤60 s slices). If `run` is non-empty, re-arm the exact `next_watch_cmd` (keeps `--hub-url <url>`). Flags: `--mode any|all`, `--coalesce <sec>`, `--deadline 0` (positive exits `2` with snapshot + `next_watch_cmd`). Omit short host notification timeouts (`NotificationTimeoutSeconds`); `stall_timeout_sec` guards hangs.
-- Exit: `0` settled · `1` error/unreachable/missing · `2` deadline. Large batches may degrade to lean or `done`/`fail` buckets; read details via `dsh_worker_result` (instantaneous, never waits; also for CLIs, shell-less hosts, or `full_reply: true`).
+- Exit: `0` settled · `1` error/unreachable/all-missing · `2` deadline. Large batches may degrade to lean or `done`/`fail` buckets; read details via `dsh_worker_result` (instantaneous, never waits; also for CLIs, shell-less hosts, or `full_reply: true`).
 
 ## 6. Verification, offload & recovery
 
