@@ -241,7 +241,7 @@ dsh web
     </td>
     <td width="50%" valign="top">
       <strong>双模式结果回传（摘要落档 / 全量回传）</strong><br />
-      按任务需要自由切换：既可落档至 <code>&lt;cwd&gt;/.dsh-reports/</code> 仅回传紧凑摘要、1-based <code>report_index</code> 与 <code>tail_summary</code>（任意正数 <code>inline_max_chars</code>，默认 <code>50000</code>，传 <code>0</code> 强制落档），也可全量直回（<code>full_reply: true</code> 内联返回正文；传 <code>inline_max_chars: -1</code> 连文件一并跳过）。
+      按任务需要自由切换：既可落档至 <code>&lt;cwd&gt;/.dsh-reports/</code> 仅回传紧凑摘要、1-based <code>report_index</code> 与 <code>tail_summary</code>（任意正数 <code>inline_max_chars</code>，默认 <code>50000</code>，传 <code>0</code> 强制落档），也可全量直回（<code>full_reply: true</code> 内联返回正文；传 <code>inline_max_chars: -1</code> 在 <code>done</code> 成功任务上连落档文件一并跳过，非 <code>done</code> 任务仍写入诊断报告）。
     </td>
   </tr>
   <tr>
@@ -394,7 +394,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> --mode any|all --coalesce <sec> 
 4. **如何在托管无头 Web Hub 中使用其他 DSH Provider 插件接入的模型？**
    只需把对应 Provider 扩展插件安装到 `web` profile 中（`dsh plugin --profile web add <provider-plugin>`），设置面板会自动读取并允许绑定到 `flash`/`pro` 或 `custom_tiers`，点击 **探测** 即可验证工具调用连通性。
 5. **Windows `Win32 5` ACL 自动降级到 Git Worktree 如何核验？**
-   使用 `permission: "auto"` 时，若触发 `SetNamedSecurityInfoW` 拒绝，返回结果会包含 `isolation: "git-worktree"`、`worktree_path`（位于 `%TEMP%\dsh-crew-worktrees\<id>`）及 `degraded_from`。
+   排他写任务默认使用 `"workspace-write"`（遇 ACL 拒绝会失败关闭），Windows 写任务建议传入 `permission: "auto"`。当触发 `SetNamedSecurityInfoW` 拒绝时，返回结果会包含 `isolation: "git-worktree"`、`worktree_path`（位于 `%TEMP%\dsh-crew-worktrees\<id>`）及 `degraded_from`。
 6. **升级插件后必须更新集成配置**
    每次升级 `dsh-crew-x` 后，请打开 `dsh web` → **设置 → DSH Crew X → 集成 → 更新**（或在源码目录执行 `node src/install/cli.mjs all`），避免旧的代理文件或 Playbook 残留。
 7. **摘要落档 vs 全量回传怎么选？落档报告存在哪里？**
