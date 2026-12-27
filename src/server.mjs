@@ -41,7 +41,7 @@ import { isValidHubJobId, validateReportDir } from './mcp/dispatch-helpers.mjs';
 /** @typedef {import('./types.d.ts').GlobalConfig} GlobalConfig */
 /** @typedef {import('./types.d.ts').SessionConfig} SessionConfig */
 
-const server = new McpServer({ name: 'dsh-crew-x', version: '0.7.1' });
+const server = new McpServer({ name: 'dsh-crew-x', version: '0.8.0' });
 
 const tierSchema = z.string().min(1).optional().describe('flash|pro|custom (opt-in)');
 const effortSchema = z.enum(['off', 'high', 'max']).optional().describe('off|high|max (agy:low/med/high)');

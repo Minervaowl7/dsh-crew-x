@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <sub><strong>v0.7.1</strong> — MCP <code>M-03</code> 协议层加固、摘要解析增强、全量文档对齐 + <code>v0.7.0</code> 108 项审计加固与社区 PR #7/#8/#10（@Minervaowl7）· <a href="CHANGELOG.md">更新日志</a></sub>
+  <sub><strong>v0.8.0</strong> — DSH <code>0.3.x / 0.4.x</code> 双轨兼容、Cordis 4.3 与 Workspace v3 适配、WorkBuddy / <code>opencode-go</code> 双兼容探针、静态上下文瘦身超 50%（<strong>14,196 字符</strong>）与默认折叠 <code>available_providers_summary</code> · <a href="CHANGELOG.md">更新日志</a></sub>
 </p>
 
 <p align="center">
@@ -43,7 +43,7 @@
 
 ## 30 秒上手
 
-> **需要：** DSH `0.3.0-rc.3 ~ 0.3.x`、Node.js `^24.22.3 || >=26.13.1` 与 React `^19.3.1`。
+> **需要：** DSH `0.3.0-rc.3 ~ 0.4.x`、Node.js `^24.22.3 || >=26.13.1` 与 React `^19.3.1`。
 
 > [!NOTE]
 > 仍停留在 DSH `0.2.x` 的用户请锁定 `dsh-crew-x@0.5.0`。请勿在同一宿主内同时启用 `@zseven-w/dsh-crew`（MCP 工具名会冲突）。
@@ -88,7 +88,7 @@ dsh web
 **不再提供 Standalone 回退（自 v0.6.0 起）：** DSH 模型路由派发必须连接可达的 DSH Hub（`hub_target: "auto"` 且 `hub_auto_start: true` 会按需拉起托管无头 Web Hub）。没有任何可达 Hub 且关闭 `hub_auto_start` 时，派发以 `HUB_UNAVAILABLE` 失败关闭。外部 CLI Worker（`worker: "agy"` / `"grok"`）完全不需要 Hub。`~/.config/dsh-crew/.env` 中的 `DEEPSEEK_API_KEY` 仅服务于内置原生 DeepSeek VL 视觉桥接（自定义 OpenAI 兼容 Provider 使用 `config.json` 中各自的 `api_key`，Hub 派发从不读取该键；详见 `.env.example`）。
 
 **兼容性与升级说明：**
-- **DSH 宿主适配范围：** 当前实测适配 **DSH `0.3.0-rc.3` ~ `0.3.x`**（`engines.dsh`: `>=0.3.0-rc.3 <0.4.0-0`），**React 19.3**（`^19.3.1`）与 **Node.js `^24.22.3 || >=26.13.1`**。本版本不再支持 DSH `0.1.x`–`0.2.x` 系列。
+- **DSH 宿主适配范围：** 当前实测适配 **DSH `0.3.0-rc.3` ~ `0.4.x`**（`engines.dsh`: `>=0.3.0-rc.3 <0.5.0-0`），**React 19.3**（`^19.3.1`）与 **Node.js `^24.22.3 || >=26.13.1`**。本版本不再支持 DSH `0.1.x`–`0.2.x` 系列。
 - **破坏性变更（v0.6.0）：** Standalone 执行已退役 —— 不再接受 `mode: "standalone"`（仅 `auto | hub`），仍带该值的 `config.json` 会在读写时归一化为 `auto`。
 - **v0.2.2 默认值变更（v0.3.1+ 更新）：** `stall_timeout_sec` 默认 `180`，`on_approval` 默认 `'abort'`（无人值守 `read-only` 任务可传 `'deny'` 在带内自动拒绝越权升级，或 `'wait'` 保持等待审批）。
 - **从 v0.5.x / DSH 0.2.x 升级：** 请先将 DSH 升级至 `0.3.0-rc.3+`，更新 `dsh-crew-x` 后**重跑安装器**（设置面板的「更新」按钮，或在源码目录执行 `node src/install/cli.mjs all`），安装器会自动备份并清理残留的 `ds-flash` / `ds-pro` 代理文件，同时同步四端直调 Playbook。仍需停留在 DSH `0.2.x` 的用户请锁定 `dsh-crew-x@0.5.0`。
@@ -152,7 +152,10 @@ dsh web
 </details>
 
 <details>
-<summary><strong>v0.7.1 / v0.7.0（及 v0.6.1 / v0.6.2）更新说明 — 协议层加固、摘要解析增强、全量安全审计加固、流式停滞看门狗、<code>on_approval: "deny"</code> 与 <code>preset_readonly</code></strong></summary>
+<summary><strong>v0.8.0（及 v0.7.1 / v0.7.0 / v0.6.1）更新说明 — DSH 0.3–0.4 双轨兼容、Cordis 4.3 与 Workspace v3 适配、双兼容探针及静态上下文瘦身超 50%</strong></summary>
+
+> [!IMPORTANT]
+> **`v0.8.0`（DSH `0.3.x / 0.4.x` 双轨兼容与上下文瘦身）：** `engines.dsh` 扩展为 `>=0.3.0-rc.3 <0.5.0-0` 并新增 `exports["./icon"]`。修复 Cordis 4.3 `{ prepend: true }` 提问交接（`worker-question.mjs`）、`fireTurnWatchdog` `kind: 'hook'`、非空 `imageRequestTarget` 与原生多模态跳过转写、`workspace/session-stop` 优雅释放（含 `-wt` `dshSessionId`、`resumeInFlight` 及运行中 one-shot）、当前启动脱敏日志 `version-mismatch` 诊断，以及 `provider-probe` 双兼容探测（首次省略 `sessionId` 兼容 `dsh-connect-workbuddy@5.43.6+`，失败未超时回退唯一 `sessionId` 重试一次兼顾 `opencode-go` / Issue `#11`）。落地全部 5 项 P2 增强（`agentTeams` 隔离、Workspace v3 可选 `workspace_id`、异步 `readEvents()` 兼容迁移、无 `trust` 内置 Preset 本地化、`./icon` 导出）；7 个 MCP Schema（`7,403` 字符）+ `templates/playbook.core.md`（`6,793` 字符）合并瘦身至 **14,196 字符**（约 3.5k tokens，砍半以上）并补入 `SESSION_BUSY` 持久会话并发指引；`dsh_worker_config({})` 默认折叠 `available_providers` 为紧凑 `available_providers_summary`（传 `include_providers: true` 展开全量列表）。详情见 [CHANGELOG.md](CHANGELOG.md)。
 
 > [!IMPORTANT]
 > **`v0.7.1`（协议层加固、摘要解析增强与全量文档对齐）：** 修复 `dsh_swarm_worker` 顶层 MCP Zod 静默剥离 `provider`/`model` 导致绕过 `M-03` 的漏洞（`.passthrough()`）；增强 `summary-parser.mjs` 容忍前导短开场白（`<= 8` 行 / `<= 600` 字）与围栏摘要，并将 `appendSummaryContract()` 幂等检测收紧为行首 `KEY:` 契约头；`finalizeWorkerResult` 在 `report_path` 分支对旧 Hub 误标 `summary_missing: true` 兜底重解析；同步校准全部四端宿主文档、双语 UI 文案、模板与 6 张 SVG 图表。详情见 [CHANGELOG.md](CHANGELOG.md)。
@@ -238,7 +241,7 @@ dsh web
     </td>
     <td width="50%" valign="top">
       <strong>双模式结果回传（摘要落档 / 全量回传）</strong><br />
-      按任务需要自由切换：既可落档至 <code>&lt;cwd&gt;/.dsh-reports/</code> 仅回传紧凑摘要、1-based <code>report_index</code> 与 <code>tail_summary</code>（任意正数 <code>inline_max_chars</code>，默认 <code>50000</code>，传 <code>0</code> 强制落档），也可全量直回（<code>full_reply: true</code> 内联返回正文；传 <code>inline_max_chars: -1</code> 连文件一并跳过）。
+      按任务需要自由切换：既可落档至 <code>&lt;cwd&gt;/.dsh-reports/</code> 仅回传紧凑摘要、1-based <code>report_index</code> 与 <code>tail_summary</code>（任意正数 <code>inline_max_chars</code>，默认 <code>50000</code>，传 <code>0</code> 强制落档），也可全量直回（<code>full_reply: true</code> 内联返回正文；传 <code>inline_max_chars: -1</code> 在 <code>done</code> 成功任务上连落档文件一并跳过，非 <code>done</code> 任务仍写入诊断报告）。
     </td>
   </tr>
   <tr>
@@ -248,7 +251,7 @@ dsh web
     </td>
     <td width="50%" valign="top">
       <strong>严格类型工程护栏与双端 CI</strong><br />
-      前端全量严格 TypeScript（<code>0</code> 处 <code>any</code>），后端 <code>// @ts-check</code> 模块，4 份四端 Playbook 单源模板校验，接入 Ubuntu + Windows 双平台 CI（<code>750+</code> 条单测 + 双端 tarball 冒烟门禁）。
+      前端全量严格 TypeScript（<code>0</code> 处 <code>any</code>），后端 <code>// @ts-check</code> 模块，4 份四端 Playbook 单源模板校验，接入 Ubuntu + Windows 双平台 CI（<code>792</code> 条单测 / 61 个测试文件 + 双端 tarball 冒烟门禁）。
     </td>
   </tr>
 </table>
@@ -385,13 +388,13 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> --mode any|all --coalesce <sec> 
 1. **派发报 `HUB_UNAVAILABLE`**
    先在 `dsh_worker_config({})` 或 `dsh_worker_probe` 里查看脱敏后的 `hub_diagnostics`。通常是因为没有可达的 DSH Desktop / Web Hub 且关闭了 `hub_auto_start`（或目标 `hub_profile` 没装 `dsh-crew-x`）。开启 `hub_auto_start: true`、手动启动 `dsh web`，或改用无需 Hub 的 `worker: "agy"` / `"grok"`。
 2. **版本不匹配（DSH `0.2.x` / 不受支持的 Node 版本 / React）**
-   `v0.6+` 要求 DSH `0.3.0-rc.3 ~ 0.3.x`、Node.js `^24.22.3 || >=26.13.1`（Node `< 24.22.3`、`25.x` 与 `26.0–26.13.0` 不支持）与 React `^19.3.1`。仍需使用 DSH `0.2.x` 请锁定 `dsh-crew-x@0.5.0`。
+   `v0.8.0` 支持 DSH `0.3.0-rc.3 ~ 0.4.x`（`engines.dsh`: `>=0.3.0-rc.3 <0.5.0-0`）、Node.js `^24.22.3 || >=26.13.1`（Node `< 24.22.3`、`25.x` 与 `26.0–26.13.0` 不支持）与 React `^19.3.1`。仍需使用 DSH `0.2.x` 请锁定 `dsh-crew-x@0.5.0`。
 3. **切勿与 `@zseven-w/dsh-crew` 共存**
    两者注册的 MCP 工具名相同（如 `dsh_swarm_worker`），同时启用会冲突。请先停用或卸载原版插件。
 4. **如何在托管无头 Web Hub 中使用其他 DSH Provider 插件接入的模型？**
    只需把对应 Provider 扩展插件安装到 `web` profile 中（`dsh plugin --profile web add <provider-plugin>`），设置面板会自动读取并允许绑定到 `flash`/`pro` 或 `custom_tiers`，点击 **探测** 即可验证工具调用连通性。
 5. **Windows `Win32 5` ACL 自动降级到 Git Worktree 如何核验？**
-   使用 `permission: "auto"` 时，若触发 `SetNamedSecurityInfoW` 拒绝，返回结果会包含 `isolation: "git-worktree"`、`worktree_path`（位于 `%TEMP%\dsh-crew-worktrees\<id>`）及 `degraded_from`。
+   排他写任务默认使用 `"workspace-write"`（遇 ACL 拒绝会失败关闭），Windows 写任务建议传入 `permission: "auto"`。当触发 `SetNamedSecurityInfoW` 拒绝时，返回结果会包含 `isolation: "git-worktree"`、`worktree_path`（位于 `%TEMP%\dsh-crew-worktrees\<id>`）及 `degraded_from`。
 6. **升级插件后必须更新集成配置**
    每次升级 `dsh-crew-x` 后，请打开 `dsh web` → **设置 → DSH Crew X → 集成 → 更新**（或在源码目录执行 `node src/install/cli.mjs all`），避免旧的代理文件或 Playbook 残留。
 7. **摘要落档 vs 全量回传怎么选？落档报告存在哪里？**
@@ -409,12 +412,12 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> --mode any|all --coalesce <sec> 
 
 | 工具名称 | 功能定位 | 核心入参 |
 |---|---|---|
-| `dsh_swarm_worker` | 统一派发：单任务或批量，阻塞或异步 | `task` \| `tasks[]`, `wait`, `tier`, `effort`, `worker`, `cwd`, `timeout_seconds`, `allow_concurrent_cwd`, `permission`, `preset`, `inline_limit`, `inline_max_chars`, `full_reply`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `persistent`, `session_id` |
+| `dsh_swarm_worker` | 统一派发：单任务或批量，阻塞或异步 | `task` \| `tasks[]`, `wait`, `tier`, `effort`, `worker`, `cwd`, `workspace_id`, `timeout_seconds`, `allow_concurrent_cwd`, `permission`, `preset`, `inline_limit`, `inline_max_chars`, `full_reply`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `persistent`, `session_id` |
 | `dsh_worker_status` | 查看实时 Hub / CLI 任务与自愈目录锁 | *（无参数）* |
 | `dsh_worker_result` | 纯瞬时读取已结算任务（含 `report_index`），永不等待或轮询 | `job_id`, `inline_limit`, `inline_max_chars`, `full_reply` |
 | `dsh_worker_cancel` | 软取消 + 有界 5s 清理 + 释放目录锁 | `job_id` |
-| `dsh_worker_config` | 读取配置与只读 `custom_tiers`，或动态覆盖会话默认配置 | `enabled`, `mode`, `default_tier`, `default_effort`, `default_timeout_seconds`, `tier_policy`, `escalate_on_failure`, `origin_depth_limit`, `preset_flash`, `preset_pro`, `preset_readonly`, `report_dir`, `flash_provider`, `flash_model`, `pro_provider`, `pro_model`, `persistent_sessions`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `inline_max_chars`, `hub_target`, `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, `reset` |
-| `dsh_worker_probe` | 无副作用测试模型路由 tool-call 连通性 | `tier`, `provider`, `model` |
+| `dsh_worker_config` | 读取配置（默认折叠为 `available_providers_summary`）与只读 `custom_tiers`，或动态覆盖会话默认配置 | `enabled`, `mode`, `default_tier`, `default_effort`, `default_timeout_seconds`, `tier_policy`, `escalate_on_failure`, `origin_depth_limit`, `preset_flash`, `preset_pro`, `preset_readonly`, `report_dir`, `flash_provider`, `flash_model`, `pro_provider`, `pro_model`, `persistent_sessions`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `inline_max_chars`, `hub_target`, `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, `include_providers`, `reset` |
+| `dsh_worker_probe` | 无副作用测试模型路由 tool-call 连通性（首次省略 `sessionId` 兼容 WorkBuddy，失败未超时回退唯一 `sessionId` 兼容 `opencode-go`） | `tier`, `provider`, `model` |
 | `dsh_session_close` | 显式销毁持久会话并记录墓碑 | `session_id` |
 
 `dsh_swarm_worker` 用正交轴取代了多个重叠工具：
@@ -424,7 +427,8 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> --mode any|all --coalesce <sec> 
 | `task` / `tasks[]` | 单个字符串 / 数组 | 互斥二选一。批量项可按需覆盖顶层派发默认值。 |
 | `wait` | `false`（默认）/ `true` | `false` 返回 `{ ok, jobs, job_ids }`，Hub 任务同时返回 `watch_cmd`（纯外部 CLI 任务不返回 `watch_cmd`）；`true` 以 ≤60s 切片等待并返回结果。 |
 | `tier` | `flash` / `pro` / `<custom_id>` | Phase 0 快速失败校验（`INVALID_TIER`）。自定义档位仅在显式点名时使用；`dsh_swarm_worker` 禁止直接传 `provider`/`model` 覆盖；`tier_policy` 仍可钳制 `flash-only` / `pro-only`；`escalate_on_failure` 仅限单次阻塞 `flash` 任务。 |
-| `persistent` / `session_id` | 仅单任务 | 跨轮复用 DSH Hub 会话（任意 MCP 宿主可用）。始终阻塞；未开启报 `PERSISTENT_SESSIONS_DISABLED`，用于 `tasks[]` 报 `PERSISTENT_BATCH_UNSUPPORTED`，显式 `wait: false` 报 `PERSISTENT_ASYNC_UNSUPPORTED`，外部 CLI 报 `PERSISTENT_CLI_UNSUPPORTED`，无可达 Hub 报 `PERSISTENT_STANDALONE_UNSUPPORTED`。 |
+| `persistent` / `session_id` | 仅单任务 | 跨轮复用 DSH Hub 会话（任意 MCP 宿主可用）。始终阻塞；同一 `session_id` 并发轮次返回 `SESSION_BUSY`（串行 MCP 宿主上如需并行持久会话，请为并行子代理分配不同 `session_id`）。未开启报 `PERSISTENT_SESSIONS_DISABLED`，用于 `tasks[]` 报 `PERSISTENT_BATCH_UNSUPPORTED`，显式 `wait: false` 报 `PERSISTENT_ASYNC_UNSUPPORTED`，外部 CLI 报 `PERSISTENT_CLI_UNSUPPORTED`，无可达 Hub 报 `PERSISTENT_STANDALONE_UNSUPPORTED`。 |
+| `workspace_id` | 可选非空字符串 | DSH 0.4 Workspace v3 同目录多工作区选择器（保留 `cwd` 校验；查找或挂载失败时告警并回退 `resolveByPath(cwd)`）。 |
 
 ### 零轮询后台监听脚本（`scripts/dsh-watch.mjs`）
 
@@ -484,7 +488,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
 - **单机至多一个托管 Hub**：`hub-boot.lock` 串行化并发冷启，`managed-hub.json` 记录存活的 `{ pid, url, profile, startedAt }`。
 - **路由钉死**：任务及持久会话后续轮次一旦解析出 Hub URL 即全程锁定，绝不中途切换。
 - **退场重试守卫**：开始关停的托管 Hub 会返回 `503` 及 `code: "HUB_SHUTTING_DOWN"`，客户端自动重试并在其退出后重新解析。
-- **只读工具绝不冷启**：`dsh_worker_status` / `dsh_worker_result` / `dsh_worker_config` / `dsh_worker_probe` 始终以 `allowAutoStart: false` 解析路由。
+- **只读工具绝不冷启**：`dsh_worker_status` / `dsh_worker_result` / `dsh_worker_config` / `dsh_worker_probe` 始终以 `allowAutoStart: false` 解析路由。`dsh_worker_config({})` 默认将 `available_providers` 折叠为紧凑 `available_providers_summary`（最多展示 16 个 ID 与总数），同时后端静默核对 `/providers` 保留 `providers_warning`；传 `include_providers: true` 展开完整模型列表（不写入会话覆盖）。7 个 MCP Schema（`7,403` 字符）与 `templates/playbook.core.md`（`6,793` 字符）合并静态开销为 **14,196 字符**（约 3.5k tokens）。
 
 #### 关键环境变量
 
