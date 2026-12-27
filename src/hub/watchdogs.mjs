@@ -685,7 +685,7 @@ export function fireTurnWatchdog(registry, rec, job, ms) {
   }
   registry.clearTurnWatchdog(job);
   const minutes = Math.round((ms / 60_000) * 10) / 10;
-  try { job.handle?.agent?.cancel?.({ kind: 'timeout', reason: 'persistent-turn-timeout' }); } catch {}
+  try { job.handle?.agent?.cancel?.({ kind: 'hook', reason: 'persistent-turn-timeout' }); } catch {}
   // The terminal state goes through the same idempotent gate as every other
   // path: this also disarms the no-event watchdog, so a turn reclaimed here
   // can never be taken down a SECOND time by the stall guard (which would

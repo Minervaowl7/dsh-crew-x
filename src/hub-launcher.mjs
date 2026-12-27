@@ -403,11 +403,16 @@ function readProfilePackage(pkgPath) {
   }
 }
 
+const VERSION_MISMATCH_RE = /version-mismatch/i;
+const VERSION_MISMATCH_HINT = 'Diagnosis: local DSH data storage appears to have been upgraded by a newer DSH Desktop version while the global `dsh` CLI is too old (version-mismatch). Upgrade the global CLI to a matching version (e.g. `npm install -g @deepseek-ai/dsh` or `npm install -g @deepseek-ai/dsh@next`) and retry.';
+
 /** Append the managed-hub log tail to a failure message (no trailing newline). */
 function withLogTail(message, logFile, minOffset = 0) {
   const currentTail = minOffset > 0 ? readLogTailSince(logFile, minOffset) : '';
   const tail = currentTail.trim() !== '' ? currentTail : readLogTail(logFile);
-  return tail.trim() === '' ? message : `${message}\n${tail}`.trim();
+  if (tail.trim() === '') return message;
+  const combined = `${message}\n${tail}`.trim();
+  return VERSION_MISMATCH_RE.test(tail) ? `${combined}\n${VERSION_MISMATCH_HINT}` : combined;
 }
 
 /**

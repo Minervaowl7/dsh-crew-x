@@ -7,11 +7,16 @@ export async function probeProvider(llm, binding, { timeoutMs = 20000 } = {}) {
   const nonce = randomBytes(12).toString('hex');
   const controller = new AbortController();
   let timer;
-  const collect = async () => {
+  /** @param {string | undefined} sessionId */
+  const collect = async (sessionId) => {
     let finish, matched = false;
-    for await (const chunk of llm.stream({ ...binding, maxTokens: 256, signal: controller.signal,
-      // Providers such as opencode-go require x-opencode-session, which pi-ai derives from sessionId.
-      sessionId: `dsh-crew-probe-${nonce}`,
+    for await (const chunk of llm.stream({
+      ...binding,
+      maxTokens: 256,
+      signal: controller.signal,
+      // Omit sessionId on first attempt for providers like WorkBuddy 5.43.6+ that
+      // reject fabricated session routes; send it only on fallback retry.
+      ...(sessionId ? { sessionId } : {}),
       messages: [{ role: 'user', content: [{ type: 'text', text: `Call dsh_crew_probe_noop exactly once with nonce ${nonce}. This tool has no side effects. Do not answer with prose.` }] }],
       tools: [{ name: 'dsh_crew_probe_noop', description: 'A capability check with no filesystem or network effects.', parameters: {
         type: 'object', properties: { nonce: { type: 'string' } }, required: ['nonce'], additionalProperties: false,
@@ -25,8 +30,18 @@ export async function probeProvider(llm, binding, { timeoutMs = 20000 } = {}) {
     if (!finish || finish === 'error' || finish === 'aborted') return { route_callable: false, tool_call_verified: false, status: 'route_error' };
     return { route_callable: true, tool_call_verified: matched, status: matched ? 'verified' : 'no_tool_call' };
   };
+  const runWithFallback = async () => {
+    try {
+      const first = await collect(undefined);
+      if (first.route_callable || controller.signal.aborted) return first;
+    } catch {
+      if (controller.signal.aborted) return { route_callable: false, tool_call_verified: false, status: 'timeout' };
+    }
+    // Providers such as opencode-go require x-opencode-session, which pi-ai derives from sessionId.
+    return collect(`dsh-crew-probe-${nonce}`);
+  };
   try {
-    const outcome = await Promise.race([collect(), new Promise(resolve => {
+    const outcome = await Promise.race([runWithFallback(), new Promise(resolve => {
       timer = setTimeout(() => { controller.abort(); resolve({ route_callable: false, tool_call_verified: false, status: 'timeout' }); }, timeoutMs);
     })]);
     return { ...binding, checked_at: new Date().toISOString(), ...outcome };
