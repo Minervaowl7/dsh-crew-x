@@ -73,17 +73,22 @@ export function snapshotEvents(session) {
 }
 
 /**
- * The preset a persisted session actually runs, newest selection winning.
+ * Read a persisted DSH session's event log, preferring DSH 0.4's async
+ * `session.readEvents()` and falling back to sync `snapshotEvents(session)`
+ * for DSH 0.3 hosts and older test doubles.
  *
- * Mirrors the host's own session-preset resolution: a session may switch preset
- * while it is still blank, and that switch is a logged
- * `agent-preset/selected` event, so the header alone rebuilds a switched
- * session under the composition it was created with. Defensive on purpose: the
- * log arrives from a persistence backend, so events may be missing, not an
- * array, or carry a half-shaped payload.
+ * @param {any} session
+ * @returns {Promise<any[]>}
  */
-export function resolvePersistedSessionPreset(session) {
-  const events = snapshotEvents(session);
+export async function readSessionEvents(session) {
+  if (typeof session?.readEvents === 'function') {
+    const events = await session.readEvents();
+    return Array.isArray(events) ? events : [];
+  }
+  return snapshotEvents(session);
+}
+
+function findPersistedSessionPreset(events, session) {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (event?.type !== 'agent-preset/selected') continue;
@@ -95,14 +100,7 @@ export function resolvePersistedSessionPreset(session) {
   return nonBlankString(session?.header?.agentPreset);
 }
 
-/**
- * Latest persisted DSH `approval/policy` event value (`'never' | 'ask'`), or `null`.
- *
- * @param {any} session
- * @returns {import('../types.d.ts').DshApprovalPolicy | null}
- */
-export function resolvePersistedApprovalPolicy(session) {
-  const events = snapshotEvents(session);
+function findPersistedApprovalPolicy(events) {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (event?.type !== 'approval/policy') continue;
@@ -110,6 +108,52 @@ export function resolvePersistedApprovalPolicy(session) {
     return policy === 'never' || policy === 'ask' ? policy : null;
   }
   return null;
+}
+
+/**
+ * The preset a persisted session actually runs, newest selection winning.
+ *
+ * Mirrors the host's own session-preset resolution: a session may switch preset
+ * while it is still blank, and that switch is a logged
+ * `agent-preset/selected` event, so the header alone rebuilds a switched
+ * session under the composition it was created with. Defensive on purpose: the
+ * log arrives from a persistence backend, so events may be missing, not an
+ * array, or carry a half-shaped payload.
+ */
+export function resolvePersistedSessionPreset(session) {
+  return findPersistedSessionPreset(snapshotEvents(session), session);
+}
+
+/**
+ * Async counterpart to `resolvePersistedSessionPreset(session)` backed by
+ * `readSessionEvents(session)`.
+ *
+ * @param {any} session
+ * @returns {Promise<string | null>}
+ */
+export async function resolvePersistedSessionPresetAsync(session) {
+  return findPersistedSessionPreset(await readSessionEvents(session), session);
+}
+
+/**
+ * Latest persisted DSH `approval/policy` event value (`'never' | 'ask'`), or `null`.
+ *
+ * @param {any} session
+ * @returns {import('../types.d.ts').DshApprovalPolicy | null}
+ */
+export function resolvePersistedApprovalPolicy(session) {
+  return findPersistedApprovalPolicy(snapshotEvents(session));
+}
+
+/**
+ * Async counterpart to `resolvePersistedApprovalPolicy(session)` backed by
+ * `readSessionEvents(session)`.
+ *
+ * @param {any} session
+ * @returns {Promise<import('../types.d.ts').DshApprovalPolicy | null>}
+ */
+export async function resolvePersistedApprovalPolicyAsync(session) {
+  return findPersistedApprovalPolicy(await readSessionEvents(session));
 }
 
 /**
@@ -124,7 +168,7 @@ export function resolvePersistedApprovalPolicy(session) {
  * @returns {Promise<import('../types.d.ts').DshApprovalPolicy>}
  */
 export async function syncApprovalPolicy(session, onApproval) {
-  const current = resolvePersistedApprovalPolicy(session);
+  const current = await resolvePersistedApprovalPolicyAsync(session);
   const desired = dshApprovalPolicyFor(onApproval);
   if (current !== desired) {
     await session.append('approval/policy', { policy: desired });
@@ -249,6 +293,7 @@ export function validateSessionTurnBinding({ expectedCwd, actualCwd, expectedPre
  *   selection?: TierBinding | null,
  *   dshSessionId?: string,
  *   effectiveCwd?: string,
+ *   workspaceId?: string | null,
  *   createdAt?: number,
  *   lastActiveAt?: number,
  * }} [options]
@@ -264,10 +309,12 @@ export function createPersistentSessionRecord({
   selection = null,
   dshSessionId,
   effectiveCwd,
+  workspaceId = null,
   createdAt,
   lastActiveAt,
 } = /** @type {any} */ ({})) {
   const now = Date.now();
+  const resolvedWorkspaceId = nonBlankString(workspaceId);
   return {
     sessionId,
     cwd,
@@ -278,6 +325,7 @@ export function createPersistentSessionRecord({
     selectionRef: { current: selection, assembled: undefined },
     dshSessionId: dshSessionId ?? sessionId,
     effectiveCwd: effectiveCwd ?? cwd,
+    workspaceId: resolvedWorkspaceId !== null ? resolvedWorkspaceId.trim() : null,
     worktreePath: null,
     isolation: null,
     degradedFrom: null,

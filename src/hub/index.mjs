@@ -605,6 +605,42 @@ export class WorkerRegistry {
     return reapIdleSessionsImpl(this, now);
   }
 
+  async handleWorkspaceSessionStop(sessionIds) {
+    if (!Array.isArray(sessionIds) || sessionIds.length === 0) return;
+    const idSet = new Set();
+    for (const raw of sessionIds) {
+      const id = nonBlank(raw);
+      if (id !== null) idSet.add(id);
+    }
+    if (idSet.size === 0) return;
+
+    for (const rec of [...this.persistentSessions.values()]) {
+      const dshSessionId = nonBlank(rec.dshSessionId);
+      if (!idSet.has(rec.sessionId) && (dshSessionId === null || !idSet.has(dshSessionId))) continue;
+      try {
+        await this.closePersistentSession(rec.sessionId, { reason: 'workspace-session-stop' });
+      } catch (err) {
+        this.ctx?.logger?.warn?.(
+          `dsh-crew: workspace/session-stop failed to close persistent session ${rec.sessionId}: ${err?.message ?? err}`,
+        );
+      }
+    }
+
+    for (const job of [...this.jobs.values()]) {
+      if (job.persistent || job.settled) continue;
+      if (job.status !== 'running' && job.status !== 'needs_input') continue;
+      const jobSessionId = nonBlank(job.sessionId);
+      if (jobSessionId === null || !idSet.has(jobSessionId)) continue;
+      try {
+        await this.cancel(job.id);
+      } catch (err) {
+        this.ctx?.logger?.warn?.(
+          `dsh-crew: workspace/session-stop failed to cancel job ${job.id}: ${err?.message ?? err}`,
+        );
+      }
+    }
+  }
+
   async cancel(id) {
     const job = this.jobs.get(id);
     if (!job) return undefined;
@@ -720,6 +756,13 @@ export async function apply(ctx) {
       await hub.dispose();
       return () => {};
     }
+  }
+
+  if (typeof ctx.on === 'function') {
+    const offSessionStop = ctx.on('workspace/session-stop', async (payload) => {
+      await hub.handleWorkspaceSessionStop(payload?.sessionIds);
+    });
+    if (typeof offSessionStop === 'function') disposers.push(offSessionStop);
   }
 
   // Multimodal bridge: register describe_image / generate_image for the DS model.

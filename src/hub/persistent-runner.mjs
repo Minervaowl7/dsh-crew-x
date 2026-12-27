@@ -34,7 +34,8 @@ import {
 import {
   HubRequestError,
   createPersistentSessionRecord,
-  resolvePersistedSessionPreset,
+  readSessionEvents,
+  resolvePersistedSessionPresetAsync,
   snapshotEvents,
   summarizePersistentSession,
   syncApprovalPolicy,
@@ -44,6 +45,9 @@ import { installAgentEventListeners } from './watchdogs.mjs';
 import {
   nonBlank,
   assertBindingAllowed,
+  attachWorkspaceSession,
+  disableAgentTeamInSetup,
+  disableAgentTeamAfterCreate,
   resolveOffloadInlineMaxChars,
   resolveOffloadInlineLimit,
   resolveDefaultEffort,
@@ -137,12 +141,20 @@ export function clampIdleMinutes(value) {
   return Math.min(MAX_IDLE_TIMEOUT_MINUTES, Math.max(1, Math.round(n)));
 }
 
-/** The number of settled turns a persisted session log recorded. */
-export function countSettledTurns(session) {
-  const events = snapshotEvents(session);
+function countTurnEnds(events) {
   let turns = 0;
   for (const event of events) if (event?.type === 'turn/end') turns += 1;
   return turns;
+}
+
+/** The number of settled turns a persisted session log recorded. */
+export function countSettledTurns(session) {
+  return countTurnEnds(snapshotEvents(session));
+}
+
+/** Async counterpart to `countSettledTurns(session)` backed by `readSessionEvents(session)`. */
+export async function countSettledTurnsAsync(session) {
+  return countTurnEnds(await readSessionEvents(session));
 }
 
 /** The {provider, model, reasoningEffort} agent options for one record. */
@@ -174,10 +186,13 @@ export async function openAgentHandle(registry, rec, { attemptCwd, attemptSessio
     sessionId: attemptSessionId,
     meta: { cwd: attemptCwd, ...(presetId === undefined ? {} : { agentPreset: presetId }) },
     agentOptions: registry.agentOptionsFor(rec),
-    setup: async (agentCtx) => {
+    setup: async (agentCtx, agent) => {
       installModelSelection(agentCtx, rec.selectionRef);
       const presets = registry.ctx.get('agentPresets');
       if (presets !== undefined) await presets.mount(agentCtx, presetId);
+      if (registry.ctx.get('agentTeams') !== undefined) {
+        await disableAgentTeamInSetup(registry, agentCtx, agent);
+      }
       const job = () => (handleRef.current !== null && rec.handle === handleRef.current ? rec.activeJob : null);
       installWorkerQuestionHandoff(agentCtx, job, () => registry.publish());
       registry.installRecordEventListeners(
@@ -191,6 +206,9 @@ export async function openAgentHandle(registry, rec, { attemptCwd, attemptSessio
   if (isTurnLive(registry, rec, turnJob)) {
     rec.handle = handle;
     turnJob.handle = handle;
+    if (registry.ctx.get('agentTeams') !== undefined) {
+      await disableAgentTeamAfterCreate(registry, handle?.agent);
+    }
   }
   return handle;
 }
@@ -238,13 +256,13 @@ export async function runPersistentAttempt(registry, rec, job, {
     }
     if (await bailIfAborted()) return { aclFailed: false };
     try {
-      const wsRegistry = registry.ctx.get('workspaceRegistry');
-      if (wsRegistry !== undefined) {
-        let ws = await wsRegistry.resolveByPath(attemptCwd);
-        if (isTurnLive(registry, rec, job)) {
-          if (!ws) ws = await wsRegistry.create(attemptCwd);
-          if (isTurnLive(registry, rec, job) && ws) await ws.attachSession(attemptSessionId);
-        }
+      if (registry.ctx.get('workspaceRegistry') !== undefined) {
+        await attachWorkspaceSession(registry, {
+          cwd: attemptCwd,
+          sessionId: attemptSessionId,
+          workspaceId: rec.workspaceId,
+          isLive: () => isTurnLive(registry, rec, job),
+        });
       }
     } catch (err) {
       registry.ctx.logger?.warn?.(`dsh-crew: workspace attach failed for ${attemptCwd}: ${err?.message ?? err}`);
@@ -382,6 +400,8 @@ export function startPersistentTurn(registry, rec, spec) {
   rec.model = model;
   rec.provider = provider;
   rec.permission = perm.permission;
+  const nextWorkspaceId = nonBlank(spec.workspaceId) ?? nonBlank(spec.workspace_id);
+  if (nextWorkspaceId !== null) rec.workspaceId = nextWorkspaceId;
   rec.turns += 1;
   rec.lastActiveAt = Date.now();
   rec.turnEpoch += 1;
@@ -632,6 +652,7 @@ export async function spawnPersistentSession(registry, spec = {}) {
     model,
     provider,
     selection: { provider, model, reasoningEffort: effort },
+    workspaceId: nonBlank(spec.workspaceId) ?? nonBlank(spec.workspace_id),
   });
   rec.permission = perm.permission;
   registry.persistentSessions.set(sessionId, rec);
@@ -769,6 +790,7 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
     model,
     provider,
     selection: { provider, model, reasoningEffort: effort },
+    workspaceId: nonBlank(spec.workspaceId) ?? nonBlank(spec.workspace_id),
   });
   rec.permission = resolveWorkerPermission({
     permission: spec.permission,
@@ -814,11 +836,12 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
         // falling back to `.agent` only on legacy plain mocks without `.get()`.
         const session = agent?.session
           ?? (typeof agentCtx?.get === 'function' ? agentCtx.get('agent')?.session : agentCtx?.agent?.session);
+        const persistedPresetFromLog = await resolvePersistedSessionPresetAsync(session);
         try {
           validateSessionTurnBinding({
             expectedCwd: session?.header?.cwd,
             actualCwd: resumeCwd,
-            expectedPreset: resolvePersistedSessionPreset(session),
+            expectedPreset: persistedPresetFromLog,
             explicitPreset: await registry.canonicalPresetId(spec.preset),
           });
         } catch (err) {
@@ -826,7 +849,7 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
         }
         installModelSelection(agentCtx, rec.selectionRef);
         const presets = registry.ctx.get('agentPresets');
-        const persistedPreset = resolvePersistedSessionPreset(session) ?? rec.preset ?? undefined;
+        const persistedPreset = persistedPresetFromLog ?? rec.preset ?? undefined;
         if (persistedPreset !== undefined && persistedPreset !== null) rec.preset = persistedPreset;
         if (presets !== undefined && persistedPreset !== undefined && persistedPreset !== null) {
           await presets.mount(agentCtx, persistedPreset);
@@ -851,8 +874,8 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
   }
   handleRef.current = handle;
   rec.handle = handle;
-  rec.turns = countSettledTurns(handle?.agent?.session);
-  rec.preset = resolvePersistedSessionPreset(handle?.agent?.session) ?? rec.preset ?? null;
+  rec.turns = await countSettledTurnsAsync(handle?.agent?.session);
+  rec.preset = (await resolvePersistedSessionPresetAsync(handle?.agent?.session)) ?? rec.preset ?? null;
   rec.lastActiveAt = Date.now();
   if (persistedWorktree !== null) rec.recoveredDegradation = true;
   registry.persistentSessions.set(sessionId, rec);

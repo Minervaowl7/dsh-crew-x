@@ -315,7 +315,7 @@ test('T2/2.3: apply(ctx) subscribes to workspace/session-stop, closes matching p
 
       sessList = await host.callRoute('/_dsh/dsh-crew/sessions', 'GET');
       assert.deepEqual(
-        sessList.json.sessions.map((s) => s.sessionId),
+        sessList.json.sessions.map((s) => s.session_id),
         [keepSessionId],
         'matching persistent session must be closed while unrelated session survives',
       );
