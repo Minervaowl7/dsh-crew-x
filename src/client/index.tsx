@@ -15,7 +15,7 @@ import { MultimodalCard } from './components/MultimodalCard';
 import { PersistentSessionsCard } from './components/PersistentSessionsCard';
 import { RuntimeHubCard } from './components/RuntimeHubCard';
 import { SectionHeader } from './components/SettingsPrimitives';
-import { COPY } from './copy';
+import { COPY, type Copy } from './copy';
 import { useCrewConfig } from './hooks/useCrewConfig';
 import {
   closeOutcomeOf,
@@ -65,6 +65,26 @@ function isBindingInCommittedConfig(
   return (committed.custom_tiers ?? []).some(
     (t) => t.provider.trim() === targetProvider && t.model.trim() === targetModel,
   );
+}
+
+function resolvePresetLabel(
+  preset: { id: string; name?: string; trust?: string },
+  copy: Copy,
+): string {
+  const localized = Object.hasOwn(copy.builtInPresetNames, preset.id)
+    ? copy.builtInPresetNames[preset.id]
+    : undefined;
+  if (localized) {
+    const isSystem = preset.trust === 'system';
+    const isUnflaggedBuiltIn = preset.trust === undefined && (
+      !preset.name
+      || preset.name === preset.id
+      || preset.name === COPY.zh.builtInPresetNames[preset.id]
+      || preset.name === COPY.en.builtInPresetNames[preset.id]
+    );
+    if (isSystem || isUnflaggedBuiltIn) return localized;
+  }
+  return preset.name || preset.id;
 }
 
 function WorkersPanel({ ctx, badgeBridge }: { ctx: DshClientContext; badgeBridge?: BadgeBridge }) {
@@ -135,14 +155,15 @@ function WorkersPanel({ ctx, badgeBridge }: { ctx: DshClientContext; badgeBridge
   useEffect(() => { ghostsRef.current = ghosts; }, [ghosts]);
 
   // Labels are built at render, not at fetch, so they follow a locale switch.
-  // A shipped preset's file carries its Chinese name only; the host localizes
-  // it by id, and only for trust "system" so a user preset that happens to
-  // reuse an id keeps its own name. Same rule here (#11).
+  // DSH 0.3/0.4 omit `trust` from agentPresets.list(), so localize built-in IDs
+  // when trust is "system", or when trust is absent and the name is empty, equals
+  // the ID, or matches a shipped built-in name — preserving user custom renames
+  // and explicit non-system presets.
   const presetOptions = useMemo(() => [
     { value: 'default', label: copy.presetDefault(presetRoster.defaultId) },
     ...presetRoster.presets.map((x) => ({
       value: x.id,
-      label: (x.trust === 'system' && copy.builtInPresetNames[x.id]) || x.name || x.id,
+      label: resolvePresetLabel(x, copy),
     })),
   ], [presetRoster, copy]);
 
