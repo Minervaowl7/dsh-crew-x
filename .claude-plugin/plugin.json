@@ -1,6 +1,6 @@
 {
   "name": "dsh-crew-x",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "DSH worker orchestrator: read/write & Git-worktree parallel dispatch, custom model tiers, managed Web Hub, persistent sessions, zero-polling watcher, Windows ACL fallback, and offload/inline reports.",
   "author": {
     "name": "xiaobaijiadepugongyingpai-coder"

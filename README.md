@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <sub><strong>v0.7.1</strong> — MCP <code>M-03</code> protocol hardening, summary parser resilience, full docs alignment + 108-item <code>v0.7.0</code> audit overhaul &amp; community PRs #7/#8/#10 (@Minervaowl7) · <a href="CHANGELOG.md">Changelog</a></sub>
+  <sub><strong>v0.8.0</strong> — DSH <code>0.3.x / 0.4.x</code> dual compatibility, Cordis 4.3 &amp; Workspace v3 fixes, WorkBuddy / <code>opencode-go</code> dual probe, 50%+ static context slimming (<strong>14,196 chars</strong>) &amp; <code>available_providers_summary</code> · <a href="CHANGELOG.md">Changelog</a></sub>
 </p>
 
 <p align="center">
@@ -44,7 +44,7 @@
 
 ## 30-Second Setup
 
-> **Requires:** DSH `0.3.0-rc.3 ~ 0.3.x`, Node.js `^24.22.3 || >=26.13.1`, and React `^19.3.1`.
+> **Requires:** DSH `0.3.0-rc.3 ~ 0.4.x`, Node.js `^24.22.3 || >=26.13.1`, and React `^19.3.1`.
 
 > [!NOTE]
 > Staying on DSH `0.2.x`? Pin `dsh-crew-x@0.5.0`. Never enable alongside `@zseven-w/dsh-crew` in the same host (MCP tool names collide).
@@ -89,7 +89,7 @@ dsh web
 **No standalone fallback (since v0.6.0):** DSH model-route dispatches require a reachable DSH Hub (`hub_target: "auto"` and `hub_auto_start: true` boot a managed headless Web Hub on demand). When no Hub is reachable and `hub_auto_start` is off, dispatches fail closed with `HUB_UNAVAILABLE`. External CLI workers (`worker: "agy"` / `"grok"`) need no Hub at all. `DEEPSEEK_API_KEY` in `~/.config/dsh-crew/.env` is only read by the built-in native DeepSeek VL vision bridge (custom OpenAI-compatible API providers use their own `api_key` in `config.json`, and Hub dispatch never needs it; see `.env.example`).
 
 **Compatibility & Upgrade Notes:**
-- **Supported DSH Host Versions:** Tested and verified against **DSH `0.3.0-rc.3` ~ `0.3.x`** (`engines.dsh`: `>=0.3.0-rc.3 <0.4.0-0`), **React 19.3** (`^19.3.1`), and **Node.js `^24.22.3 || >=26.13.1`**. The DSH `0.1.x`–`0.2.x` line is no longer supported by this release.
+- **Supported DSH Host Versions:** Tested and verified against **DSH `0.3.0-rc.3` ~ `0.4.x`** (`engines.dsh`: `>=0.3.0-rc.3 <0.5.0-0`), **React 19.3** (`^19.3.1`), and **Node.js `^24.22.3 || >=26.13.1`**. The DSH `0.1.x`–`0.2.x` line is no longer supported by this release.
 - **Breaking (v0.6.0):** Standalone execution was retired — `mode: "standalone"` is no longer accepted (`auto | hub` only) and `config.json` entries still carrying it are normalized to `auto`.
 - **v0.2.2 defaults (updated in v0.3.1+):** `stall_timeout_sec` defaults to `180` and `on_approval` defaults to `'abort'` (pass `'deny'` for unattended `read-only` tasks to auto-reject escalations in-band, or `'wait'` to hold for approvals).
 - **Upgrading from v0.5.x / DSH 0.2.x:** Upgrade DSH to `0.3.0-rc.3+`, update `dsh-crew-x`, and **re-run the installer** (Settings panel's **Update** button, or `node src/install/cli.mjs all` from a checkout) so legacy `ds-flash` / `ds-pro` agent files are backed up and removed and all 4 host playbooks are synced to direct MCP dispatch. Users staying on DSH `0.2.x` should pin `dsh-crew-x@0.5.0`.
@@ -153,7 +153,10 @@ dsh web
 </details>
 
 <details>
-<summary><strong>What's New in v0.7.1 / v0.7.0 (and v0.6.1 / v0.6.2) — Protocol hardening, summary parser resilience, audit overhaul, streaming stall watchdog, <code>on_approval: "deny"</code> &amp; <code>preset_readonly</code></strong></summary>
+<summary><strong>What's New in v0.8.0 (and v0.7.1 / v0.7.0 / v0.6.1) — DSH 0.3–0.4 dual compat, Cordis 4.3 &amp; Workspace v3 fixes, dual provider-probe &amp; 50%+ static context slimming</strong></summary>
+
+> [!IMPORTANT]
+> **`v0.8.0` (DSH `0.3.x / 0.4.x` dual compatibility &amp; context slimming):** Widens `engines.dsh` to `>=0.3.0-rc.3 <0.5.0-0` and adds `exports["./icon"]`. Fixes Cordis 4.3 `{ prepend: true }` question handoff (`worker-question.mjs`), `fireTurnWatchdog` `kind: 'hook'`, non-empty `imageRequestTarget` + native multimodal skip, `workspace/session-stop` graceful teardown (including `-wt` `dshSessionId`, `resumeInFlight`, and running one-shot jobs), redacted current-boot `version-mismatch` exit diagnosis, and `provider-probe` dual compat (omitting `sessionId` first for `dsh-connect-workbuddy@5.43.6+`, falling back once with a unique `sessionId` for `opencode-go` / Issue `#11`). Delivers all 5 P2 improvements (`agentTeams` isolation, optional `workspace_id` for Workspace v3, async `readEvents()` with sync fallback exports, built-in preset localization without `trust`, and `./icon`), slims the 7 MCP schemas (`7,403` chars) + `templates/playbook.core.md` (`6,793` chars) to **14,196 chars** (~3.5k tokens, >50% smaller) with `SESSION_BUSY` concurrency guidance, and folds `available_providers` into `available_providers_summary` by default (`include_providers: true` to expand). See [CHANGELOG.md](CHANGELOG.md) for details.
 
 > [!IMPORTANT]
 > **`v0.7.1` (protocol hardening, summary parser resilience &amp; docs alignment):** Closed a top-level MCP Zod schema stripping bypass of `M-03` (`z.object(swarmWorkerShape).passthrough()`), hardened `summary-parser.mjs` to tolerate short leading preambles (`<= 8` lines / `<= 600` chars) and fenced summaries while tightening line-start `KEY:` idempotency, added fallback summary re-parsing in `finalizeWorkerResult` for older Hubs that falsely set `summary_missing: true`, and aligned all 4 host docs, bilingual UI copy, templates, and 6 SVG diagrams. See [CHANGELOG.md](CHANGELOG.md) for details.
@@ -249,7 +252,7 @@ dsh web
     </td>
     <td width="50%" valign="top">
       <strong>Strict-TS Modular Guardrails &amp; Cross-OS CI</strong><br />
-      Strict TypeScript frontend (<code>0</code> <code>any</code>), <code>// @ts-check</code> backend modules, SSOT template sync across all 4 host playbooks, and Ubuntu + Windows CI gates running <code>750+</code> unit tests plus live tarball pack smoke tests on both OSes.
+      Strict TypeScript frontend (<code>0</code> <code>any</code>), <code>// @ts-check</code> backend modules, SSOT template sync across all 4 host playbooks, and Ubuntu + Windows CI gates running <code>792</code> unit tests (61 test files) plus live tarball pack smoke tests on both OSes.
     </td>
   </tr>
 </table>
@@ -386,7 +389,7 @@ Available on any MCP host in **DSH Hub** mode (opt-in via DSH Settings or `dsh_w
 1. **`HUB_UNAVAILABLE` error on dispatch**
    Check `hub_diagnostics` in `dsh_worker_config({})` or `dsh_worker_probe`. This happens when no DSH Desktop / Web Hub is reachable and `hub_auto_start` is `false` (or the target `hub_profile` does not have `dsh-crew-x` installed). Enable `hub_auto_start: true`, start `dsh web`, or use `worker: "agy"` / `"grok"` (which need no Hub).
 2. **Version mismatch (DSH `0.2.x` / unsupported Node / React)**
-   `v0.6+` requires DSH `0.3.0-rc.3 ~ 0.3.x`, Node.js `^24.22.3 || >=26.13.1` (Node `< 24.22.3`, `25.x`, and `26.0–26.13.0` are unsupported), and React `^19.3.1`. If you need to stay on DSH `0.2.x`, pin `dsh-crew-x@0.5.0`.
+   `v0.8.0` supports DSH `0.3.0-rc.3 ~ 0.4.x` (`engines.dsh`: `>=0.3.0-rc.3 <0.5.0-0`), Node.js `^24.22.3 || >=26.13.1` (Node `< 24.22.3`, `25.x`, and `26.0–26.13.0` are unsupported), and React `^19.3.1`. If you need to stay on DSH `0.2.x`, pin `dsh-crew-x@0.5.0`.
 3. **Do not enable alongside `@zseven-w/dsh-crew`**
    Both packages expose the same MCP tool names (`dsh_swarm_worker`, etc.) and will collide inside the host. Disable or uninstall the upstream plugin before enabling `dsh-crew-x`.
 4. **Using extra DSH provider plugins in Managed Headless Web Hub**
@@ -410,12 +413,12 @@ Available on any MCP host in **DSH Hub** mode (opt-in via DSH Settings or `dsh_w
 
 | Tool | Purpose | Key Arguments |
 |---|---|---|
-| `dsh_swarm_worker` | Unified dispatch: one task or a batch, blocking or async | `task` \| `tasks[]`, `wait`, `tier`, `effort`, `worker`, `cwd`, `timeout_seconds`, `allow_concurrent_cwd`, `permission`, `preset`, `inline_limit`, `inline_max_chars`, `full_reply`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `persistent`, `session_id` |
+| `dsh_swarm_worker` | Unified dispatch: one task or a batch, blocking or async | `task` \| `tasks[]`, `wait`, `tier`, `effort`, `worker`, `cwd`, `workspace_id`, `timeout_seconds`, `allow_concurrent_cwd`, `permission`, `preset`, `inline_limit`, `inline_max_chars`, `full_reply`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `persistent`, `session_id` |
 | `dsh_worker_status` | Live Hub / CLI jobs & self-healing CWD locks | *(none)* |
 | `dsh_worker_result` | Instantaneous read of a settled job with `report_index` — never waits or polls | `job_id`, `inline_limit`, `inline_max_chars`, `full_reply` |
 | `dsh_worker_cancel` | Soft-cancel + bounded 5s dispose + release CWD lock | `job_id` |
-| `dsh_worker_config` | Inspect defaults & read-only `custom_tiers`, or override session settings | `enabled`, `mode`, `default_tier`, `default_effort`, `default_timeout_seconds`, `tier_policy`, `escalate_on_failure`, `origin_depth_limit`, `preset_flash`, `preset_pro`, `preset_readonly`, `report_dir`, `flash_provider`, `flash_model`, `pro_provider`, `pro_model`, `persistent_sessions`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `inline_max_chars`, `hub_target`, `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, `reset` |
-| `dsh_worker_probe` | Zero-side-effect tool-call connectivity probe | `tier`, `provider`, `model` |
+| `dsh_worker_config` | Inspect defaults (compact `available_providers_summary` by default) & read-only `custom_tiers`, or override session settings | `enabled`, `mode`, `default_tier`, `default_effort`, `default_timeout_seconds`, `tier_policy`, `escalate_on_failure`, `origin_depth_limit`, `preset_flash`, `preset_pro`, `preset_readonly`, `report_dir`, `flash_provider`, `flash_model`, `pro_provider`, `pro_model`, `persistent_sessions`, `stall_timeout_sec`, `on_approval`, `max_steps`, `max_output_tokens`, `inline_max_chars`, `hub_target`, `hub_auto_start`, `hub_idle_shutdown_sec`, `hub_profile`, `hub_boot_timeout_sec`, `include_providers`, `reset` |
+| `dsh_worker_probe` | Zero-side-effect tool-call connectivity probe (omits `sessionId` first for WorkBuddy, retries once with unique `sessionId` for `opencode-go`) | `tier`, `provider`, `model` |
 | `dsh_session_close` | Explicitly destroy a persistent session (tombstone) | `session_id` |
 
 `dsh_swarm_worker` is one tool with orthogonal axes rather than several overlapping ones:
@@ -425,7 +428,8 @@ Available on any MCP host in **DSH Hub** mode (opt-in via DSH Settings or `dsh_w
 | `task` / `tasks[]` | one string / one array | Mutually exclusive. Batch items may override the shared dispatch defaults. |
 | `wait` | `false` (default) / `true` | `false` returns `{ ok, jobs, job_ids }` plus `watch_cmd` for Hub jobs (pure external CLI jobs omit `watch_cmd`); `true` waits in ≤60 s slices and returns results. |
 | `tier` | `flash` / `pro` / `<custom_id>` | Validated fail-closed at Phase 0 (`INVALID_TIER`). Custom tiers require explicit opt-in; direct `provider`/`model` overrides on `dsh_swarm_worker` are rejected; `tier_policy` clamps `flash-only` / `pro-only`; `escalate_on_failure` applies only to single blocking `flash` runs. |
-| `persistent` / `session_id` | single task only | Reusable DSH Hub session across turns (any MCP host). Always blocking; refused when disabled (`PERSISTENT_SESSIONS_DISABLED`), on `tasks[]` (`PERSISTENT_BATCH_UNSUPPORTED`), with explicit `wait: false` (`PERSISTENT_ASYNC_UNSUPPORTED`), with external CLIs (`PERSISTENT_CLI_UNSUPPORTED`), or without a reachable Hub (`PERSISTENT_STANDALONE_UNSUPPORTED`). |
+| `persistent` / `session_id` | single task only | Reusable DSH Hub session across turns (any MCP host). Always blocking; concurrent turns on the same `session_id` fail with `SESSION_BUSY` (run parallel persistent sessions via parallel subagents with distinct `session_id`s on serial MCP hosts). Refused when disabled (`PERSISTENT_SESSIONS_DISABLED`), on `tasks[]` (`PERSISTENT_BATCH_UNSUPPORTED`), with explicit `wait: false` (`PERSISTENT_ASYNC_UNSUPPORTED`), with external CLIs (`PERSISTENT_CLI_UNSUPPORTED`), or without a reachable Hub (`PERSISTENT_STANDALONE_UNSUPPORTED`). |
+| `workspace_id` | optional non-blank string | DSH 0.4 Workspace v3 selector when multiple workspaces share the same `cwd` (keeps `cwd` validation intact; warns and falls back to `resolveByPath(cwd)` if lookup or attach fails). |
 
 ### Zero-Polling Watcher (`scripts/dsh-watch.mjs`)
 
@@ -485,7 +489,7 @@ Exit codes: `0` settled · `1` bad arguments, unreachable Hub, or all requested 
 - **At most one managed hub per machine**: `hub-boot.lock` serialises concurrent cold-starts and `managed-hub.json` records the live `{ pid, url, profile, startedAt }`.
 - **Pinned routes**: once resolved, a job and its persistent-session follow-up turns stay on that hub URL.
 - **Draining guard**: a hub that has begun shutting down answers `503` with `code: "HUB_SHUTTING_DOWN"`; the client retries and re-resolves once the hub exits.
-- **Read-only means read-only**: `dsh_worker_status` / `dsh_worker_result` / `dsh_worker_config` / `dsh_worker_probe` always resolve with `allowAutoStart: false`.
+- **Read-only means read-only**: `dsh_worker_status` / `dsh_worker_result` / `dsh_worker_config` / `dsh_worker_probe` always resolve with `allowAutoStart: false`. `dsh_worker_config({})` folds `available_providers` into compact `available_providers_summary` (≤16 IDs + count) while still validating `/providers` silently for `providers_warning`; pass `include_providers: true` to expand the full model list (not persisted in session overrides). Combined static context for the 7 MCP schemas (`7,403` chars) + `templates/playbook.core.md` (`6,793` chars) is **14,196 chars** (~3.5k tokens).
 
 #### Environment Variables
 
