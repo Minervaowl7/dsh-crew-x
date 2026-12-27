@@ -251,7 +251,7 @@ dsh web
     </td>
     <td width="50%" valign="top">
       <strong>严格类型工程护栏与双端 CI</strong><br />
-      前端全量严格 TypeScript（<code>0</code> 处 <code>any</code>），后端 <code>// @ts-check</code> 模块，4 份四端 Playbook 单源模板校验，接入 Ubuntu + Windows 双平台 CI（<code>792</code> 条单测 / 61 个测试文件 + 双端 tarball 冒烟门禁）。
+      前端全量严格 TypeScript（<code>0</code> 处 <code>any</code>），后端 <code>// @ts-check</code> 模块，4 份四端 Playbook 单源模板校验，接入 Ubuntu + Windows 双平台 CI（<code>794</code> 条单测 / 61 个测试文件 + 双端 tarball 冒烟门禁）。
     </td>
   </tr>
 </table>

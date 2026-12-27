@@ -252,7 +252,7 @@ dsh web
     </td>
     <td width="50%" valign="top">
       <strong>Strict-TS Modular Guardrails &amp; Cross-OS CI</strong><br />
-      Strict TypeScript frontend (<code>0</code> <code>any</code>), <code>// @ts-check</code> backend modules, SSOT template sync across all 4 host playbooks, and Ubuntu + Windows CI gates running <code>792</code> unit tests (61 test files) plus live tarball pack smoke tests on both OSes.
+      Strict TypeScript frontend (<code>0</code> <code>any</code>), <code>// @ts-check</code> backend modules, SSOT template sync across all 4 host playbooks, and Ubuntu + Windows CI gates running <code>794</code> unit tests (61 test files) plus live tarball pack smoke tests on both OSes.
     </td>
   </tr>
 </table>

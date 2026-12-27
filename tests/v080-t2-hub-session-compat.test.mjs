@@ -799,3 +799,103 @@ test('T2-audit: attachWorkspaceSession falls back to resolveByPath(cwd) when wsR
     assert.equal(calls.resolveByPath.length, 2);
   });
 });
+
+test('T6-e2e-fix: workspace/session-stop registers with { prepend: true } and cancels one-shot jobs in parallel with slow persistent closes', async () => {
+  await withIsolatedHome(async (homeDir) => {
+    const host = makeFakeAgentHost({ holdFollowup: true });
+    let stopOpts = null;
+    const origOn = host.ctx.on.bind(host.ctx);
+    host.ctx.on = (event, fn, opts) => {
+      if (event === 'workspace/session-stop') stopOpts = opts;
+      return origOn(event, fn, opts);
+    };
+
+    const dispose = await apply(host.ctx);
+    try {
+      assert.deepEqual(stopOpts, { prepend: true }, 'workspace/session-stop must register with { prepend: true }');
+
+      const rPers = await host.callRoute('/_dsh/dsh-crew/jobs', 'POST', {
+        task: 'slow-dispose persistent',
+        cwd: homeDir,
+        permission: 'read-only',
+        persistent: true,
+      });
+      const rOne = await host.callRoute('/_dsh/dsh-crew/jobs', 'POST', {
+        task: 'concurrent one-shot',
+        cwd: homeDir,
+        permission: 'read-only',
+      });
+      assert.equal(rPers.status, 200);
+      assert.equal(rOne.status, 200);
+      const pSid = rPers.json.job.sessionId;
+      const oSid = rOne.json.job.sessionId;
+
+      // Delay persistent handle dispose and assert one-shot cancel STILL starts before persistent dispose finishes.
+      let releasePersDispose;
+      const persHandle = host.createdHandles.find((h) => h.sessionId === pSid);
+      const oneHandle = host.createdHandles.find((h) => h.sessionId === oSid);
+      assert.ok(persHandle && oneHandle);
+      const origPersDispose = persHandle.dispose.bind(persHandle);
+      persHandle.dispose = () => new Promise((resolve) => {
+        releasePersDispose = () => { void origPersDispose(); resolve(); };
+      });
+
+      const stopPromise = host.emitHostEvent('workspace/session-stop', { sessionIds: [pSid, oSid] });
+      // Wait a microtask: one-shot cancel must already have fired while persistent dispose is still pending!
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(oneHandle.disposed, 1, 'one-shot handle must be cancelled/disposed in parallel, not blocked by persistent dispose');
+      assert.equal(persHandle.disposed, 0, 'persistent dispose gate still held');
+
+      releasePersDispose();
+      await stopPromise;
+      assert.equal(persHandle.disposed, 1);
+      const oView = await host.callRoute(`/_dsh/dsh-crew/jobs/${encodeURIComponent(rOne.json.job.id)}`, 'GET');
+      assert.equal(oView.json.job.status, 'cancelled');
+    } finally {
+      await dispose();
+    }
+  });
+});
+
+test('T6-e2e-fix: workspace/session-stop awaits unsettled one-shot job already mid-flush/dispose before returning', async () => {
+  await withIsolatedHome(async (homeDir) => {
+    const host = makeFakeAgentHost();
+    let releaseFlush;
+    const flushStarted = new Promise((resolve) => {
+      host.ctx.sessions.flush = () => new Promise((resFlush) => {
+        resolve();
+        releaseFlush = resFlush;
+      });
+    });
+
+    const registry = new WorkerRegistry(host.ctx, host.noopShard, {
+      reaperIntervalMs: 0,
+      offloadReports: false,
+      closedSessionsFile: null,
+    });
+    registry.getConfig = () => ({ default_tier: 'flash', default_effort: 'high' });
+
+    const job = await registry.spawnOneShot({
+      task: 'mid-flush one-shot',
+      cwd: homeDir,
+      permission: 'read-only',
+    });
+    await flushStarted;
+    // Job exited whenIdle() and set status='done', but is still mid-flush (settled === false, handle still open!)
+    assert.equal(job.settled, false);
+    assert.equal(host.createdHandles[0]?.disposed, 0);
+
+    let stopFinished = false;
+    const stopPromise = registry.handleWorkspaceSessionStop({ sessionIds: [job.sessionId] }).then(() => {
+      stopFinished = true;
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(stopFinished, false, 'workspace/session-stop must wait for unsettled mid-flush one-shot disposal');
+
+    releaseFlush();
+    await stopPromise;
+    assert.equal(stopFinished, true);
+    assert.equal(job.settled, true);
+    assert.equal(host.createdHandles[0]?.disposed, 1, 'one-shot handle must be disposed before workspace/session-stop resolves');
+  });
+});
