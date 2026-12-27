@@ -404,7 +404,9 @@ function readProfilePackage(pkgPath) {
 }
 
 const VERSION_MISMATCH_RE = /version-mismatch/i;
-const VERSION_MISMATCH_HINT = 'Diagnosis: local DSH data storage appears to have been upgraded by a newer DSH Desktop version while the global `dsh` CLI is too old (version-mismatch). Upgrade the global CLI to a matching version (e.g. `npm install -g @deepseek-ai/dsh` or `npm install -g @deepseek-ai/dsh@next`) and retry.';
+// Keep the diagnostic free of literal `@deepseek-ai/*` package specifiers so
+// the bundled `lib/server.mjs` passes the host-runtime-free smoke gate.
+const VERSION_MISMATCH_HINT = 'Diagnosis: local DSH data storage appears to have been upgraded by a newer DSH Desktop version while the global `dsh` CLI is too old (version-mismatch). Upgrade the global `dsh` CLI to match your DSH Desktop version (or install the `next` channel CLI) and retry.';
 
 /** Append the managed-hub log tail to a failure message (no trailing newline). */
 function withLogTail(message, logFile, minOffset = 0, { diagnose = true } = {}) {
