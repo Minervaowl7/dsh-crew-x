@@ -84,9 +84,25 @@ function stripImages(content) {
 
 /** @param {unknown} value @param {number} [fallback] */
 function posInt(value, fallback = 1) {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? Math.max(1, Math.round(value))
-    : fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return fallback;
+  const rounded = Math.max(1, Math.round(value));
+  return Number.isSafeInteger(rounded) ? rounded : fallback;
+}
+
+/** @param {any} payload */
+function resolveActiveModelSelection(payload) {
+  const candidates = [payload?.modelSelection];
+  try {
+    candidates.push(payload?.agent?.model?.current?.());
+  } catch {}
+  candidates.push(payload?.agent?.options);
+  for (const sel of candidates) {
+    if (typeof sel?.provider === 'string' && sel.provider.length > 0
+      && typeof sel?.model === 'string' && sel.model.length > 0) {
+      return sel;
+    }
+  }
+  return null;
 }
 
 export function installVisionRoute(ctx, getConfig) {
@@ -143,24 +159,24 @@ export function installVisionRoute(ctx, getConfig) {
   disposers.push(ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next();
     if (decision.kind !== 'enter') return decision;
+    if (payload?.signal?.aborted) return decision;
     if (getConfig().vision_provider === 'off') return decision;
-    const hasPendingImage = decision.messages.some(
+    const hasPendingImage = Array.isArray(decision.messages) && decision.messages.some(
       (message) => Array.isArray(message.content) && message.content.some(
         (block, i) => block?.type === 'image' && !isTranscriptFor(message.content[i + 1], block),
       ),
     );
     if (!hasPendingImage) return decision;
     // Skip transcription when the active non-vision-bridge model natively accepts images.
-    const sel = payload?.modelSelection ?? payload?.agent?.model?.current?.() ?? payload?.agent?.options;
-    if (typeof sel?.provider === 'string' && sel.provider.length > 0
-      && typeof sel?.model === 'string' && sel.model.length > 0
-      && sel.provider !== VISION_PROVIDER) {
+    const sel = resolveActiveModelSelection(payload);
+    if (sel && sel.provider !== VISION_PROVIDER) {
       try {
         const info = await llm.resolveModelInfo(sel.provider, sel.model, payload?.signal);
         if (Array.isArray(info?.inputModalities) && info.inputModalities.includes('image')) {
           return decision;
         }
       } catch {}
+      if (payload?.signal?.aborted) return decision;
     }
     let changed = false;
     const rewritten = [];

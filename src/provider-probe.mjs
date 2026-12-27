@@ -7,11 +7,12 @@ export async function probeProvider(llm, binding, { timeoutMs = 20000 } = {}) {
   const nonce = randomBytes(12).toString('hex');
   const controller = new AbortController();
   let timer;
+  const { sessionId: _ignoredSessionId, ...cleanBinding } = binding ?? {};
   /** @param {string | undefined} sessionId */
   const collect = async (sessionId) => {
     let finish, matched = false;
     for await (const chunk of llm.stream({
-      ...binding,
+      ...cleanBinding,
       maxTokens: 256,
       signal: controller.signal,
       // Omit sessionId on first attempt for providers like WorkBuddy 5.43.6+ that
@@ -38,7 +39,15 @@ export async function probeProvider(llm, binding, { timeoutMs = 20000 } = {}) {
       if (controller.signal.aborted) return { route_callable: false, tool_call_verified: false, status: 'timeout' };
     }
     // Providers such as opencode-go require x-opencode-session, which pi-ai derives from sessionId.
-    return collect(`dsh-crew-probe-${nonce}`);
+    try {
+      return await collect(`dsh-crew-probe-${nonce}`);
+    } catch {
+      return {
+        route_callable: false,
+        tool_call_verified: false,
+        status: controller.signal.aborted ? 'timeout' : 'route_error',
+      };
+    }
   };
   try {
     const outcome = await Promise.race([runWithFallback(), new Promise(resolve => {

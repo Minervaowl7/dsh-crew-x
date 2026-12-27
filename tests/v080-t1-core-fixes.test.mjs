@@ -210,14 +210,15 @@ test('T1/2.2: vision adapter imageRequestTarget returns a valid ImageRequestTarg
       { mediaType: 'image/png' },
       { width: 0, height: -10, bytes: Number.NaN },
       { width: 100.7, height: 200.2, bytes: 999.9 },
+      { width: Number.MAX_VALUE, height: Number.POSITIVE_INFINITY, bytes: Number.MAX_SAFE_INTEGER + 10 },
     ]) {
       const target = adapter.imageRequestTarget('deepseek-vision', 'deepseek-chat', edge);
       assert.ok(target && typeof target === 'object', `must return object for ${JSON.stringify(edge)}`);
       for (const field of ['width', 'height', 'maxImageBytes', 'imageTargetBytes']) {
         assert.equal(
-          Number.isInteger(target[field]) && target[field] >= 1,
+          Number.isSafeInteger(target[field]) && target[field] >= 1,
           true,
-          `${field} must be a positive integer, got ${target[field]}`,
+          `${field} must be a positive safe integer, got ${target[field]}`,
         );
       }
     }
@@ -332,6 +333,43 @@ test('T1/2.2: agent/pre-step skips transcription for native multimodal models, b
       );
       assert.equal(env.getReadImageCalls(), 1, 'resolveModelInfo failure must fall back to transcribing');
       assert.equal(out.messages[0].content.length, 2);
+    } finally {
+      env.dispose();
+    }
+  }
+
+  // 7. Partial/empty modelSelection falls through to agent.model.current()
+  {
+    const env = makeVisionCtx({ modelInfoByKey });
+    try {
+      const decision = makeDecision();
+      const out = await env.preStepHandler(
+        {
+          modelSelection: {},
+          agent: { model: { current: () => ({ provider: 'deepseek-account', model: 'deepseek-flash' }) } },
+        },
+        async () => decision,
+      );
+      assert.equal(env.getReadImageCalls(), 0, 'empty modelSelection must fall through to agent.model.current()');
+      assert.equal(out.messages[0].content.length, 1);
+    } finally {
+      env.dispose();
+    }
+  }
+
+  // 8. Aborted signal skips transcription instead of calling readImage/writing failure transcript
+  {
+    const env = makeVisionCtx({ modelInfoByKey, throwResolve: true });
+    try {
+      const ac = new AbortController();
+      ac.abort();
+      const decision = makeDecision();
+      const out = await env.preStepHandler(
+        { signal: ac.signal, modelSelection: { provider: 'deepseek-account', model: 'deepseek-flash' } },
+        async () => decision,
+      );
+      assert.equal(env.getReadImageCalls(), 0, 'aborted signal must skip image transcription');
+      assert.equal(out.messages[0].content.length, 1);
     } finally {
       env.dispose();
     }
@@ -541,4 +579,42 @@ test('T1/2.5: probeProvider never leaks credentials when both attempts fail and 
   const resTimeout = await probeProvider(hungLlm, { provider: 'hung', model: 'm' }, { timeoutMs: 120 });
   assert.equal(resTimeout.status, 'timeout');
   assert.equal(hangCalls, 1, 'must NOT retry once timeout has aborted the window');
+});
+
+test('T1/2.4-audit: stale pre-boot version-mismatch log does not falsely diagnose an unrelated new boot failure', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-t1-stale-'));
+  const logFile = join(dir, 'managed-hub.log');
+  const child = makeFakeChild();
+  // Pre-populate log with an older boot's version-mismatch error.
+  writeFileSync(logFile, 'StorageError: version-mismatch: storages/workspace.json is v3 (expected <= v2)\n');
+
+  try {
+    await assert.rejects(
+      () => ensureManagedWebHub({
+        discoveryFile: join(dir, 'managed-hub.json'),
+        lockFile: join(dir, 'hub-boot.lock'),
+        logFile,
+        dshHome: join(dir, 'dsh-home'),
+        bootTimeoutSec: 5,
+        sleep: () => Promise.resolve(),
+        spawnImpl: () => {
+          // New boot writes zero fresh bytes and exits with code 1.
+          queueMicrotask(() => child.emitExit(1, null));
+          return child;
+        },
+        pingUrl: async () => null,
+      }),
+      (err) => {
+        const msg = err?.message ?? '';
+        assert.equal(
+          msg.includes('Diagnosis: local DSH data storage appears to have been upgraded'),
+          false,
+          'must NOT emit version-mismatch diagnosis from stale pre-minOffset log tail',
+        );
+        return true;
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
