@@ -82,6 +82,29 @@ function stripImages(content) {
   return out.length > 0 ? out : [{ type: 'text', text: tr('[图片已由视觉桥转写，详见随后的描述]', '[image transcribed by the vision bridge — see the description that follows]') }];
 }
 
+/** @param {unknown} value @param {number} [fallback] */
+function posInt(value, fallback = 1) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return fallback;
+  const rounded = Math.max(1, Math.round(value));
+  return Number.isSafeInteger(rounded) ? rounded : fallback;
+}
+
+/** @param {any} payload */
+function resolveActiveModelSelection(payload) {
+  const candidates = [payload?.modelSelection];
+  try {
+    candidates.push(payload?.agent?.model?.current?.());
+  } catch {}
+  candidates.push(payload?.agent?.options);
+  for (const sel of candidates) {
+    if (typeof sel?.provider === 'string' && sel.provider.length > 0
+      && typeof sel?.model === 'string' && sel.model.length > 0) {
+      return sel;
+    }
+  }
+  return null;
+}
+
 export function installVisionRoute(ctx, getConfig) {
   const llm = ctx.llm;
   const disposers = [];
@@ -108,8 +131,14 @@ export function installVisionRoute(ctx, getConfig) {
     imageRequestPricing(_provider, _model) {
       return undefined;
     },
-    imageRequestTarget(_provider, _model, _image) {
-      return undefined;
+    imageRequestTarget(_provider, _model, image) {
+      const bytes = posInt(image?.bytes, 1);
+      return {
+        width: posInt(image?.width, 1),
+        height: posInt(image?.height, 1),
+        maxImageBytes: bytes,
+        imageTargetBytes: bytes,
+      };
     },
     async *stream(options) {
       // Safety net: any image block that survived pre-step would make the
@@ -130,7 +159,25 @@ export function installVisionRoute(ctx, getConfig) {
   disposers.push(ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next();
     if (decision.kind !== 'enter') return decision;
+    if (payload?.signal?.aborted) return decision;
     if (getConfig().vision_provider === 'off') return decision;
+    const hasPendingImage = Array.isArray(decision.messages) && decision.messages.some(
+      (message) => Array.isArray(message.content) && message.content.some(
+        (block, i) => block?.type === 'image' && !isTranscriptFor(message.content[i + 1], block),
+      ),
+    );
+    if (!hasPendingImage) return decision;
+    // Skip transcription when the active non-vision-bridge model natively accepts images.
+    const sel = resolveActiveModelSelection(payload);
+    if (sel && sel.provider !== VISION_PROVIDER) {
+      try {
+        const info = await llm.resolveModelInfo(sel.provider, sel.model, payload?.signal);
+        if (Array.isArray(info?.inputModalities) && info.inputModalities.includes('image')) {
+          return decision;
+        }
+      } catch {}
+      if (payload?.signal?.aborted) return decision;
+    }
     let changed = false;
     const rewritten = [];
     for (const message of decision.messages) {

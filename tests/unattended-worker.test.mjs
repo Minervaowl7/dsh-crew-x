@@ -52,7 +52,7 @@ test('installWorkerQuestionHandoff prepends listener, marks one-shot job needs_i
   installWorkerQuestionHandoff(agentCtx, job, () => { published += 1; });
   const registered = agentCtx.listeners.get('user-questions/request');
   assert.equal(registered?.length, 1);
-  assert.equal(registered[0].prepend, true, 'must prepend ahead of the Web answerer');
+  assert.deepEqual(registered[0].prepend, { prepend: true }, 'must prepend ahead of the Web answerer (Cordis 4.3 object form)');
 
   await assert.rejects(
     () => agentCtx.emit('user-questions/request', {

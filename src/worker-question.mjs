@@ -63,5 +63,5 @@ export function installWorkerQuestionHandoff(agentCtx, jobOrGetter, publish) {
       disposeHandleBounded(handle).catch(() => {});
     }
     return Promise.reject(unattendedError(job.error));
-  }, true);
+  }, { prepend: true });
 }

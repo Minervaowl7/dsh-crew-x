@@ -325,7 +325,8 @@ test('vision adapter provides imageRequestPricing and imageRequestTarget as call
     assert.doesNotThrow(() => adapter.imageRequestPricing('deepseek-vision', 'deepseek-chat'));
     assert.doesNotThrow(() => adapter.imageRequestTarget('deepseek-vision', 'deepseek-chat', { mediaType: 'image/png' }));
     assert.equal(adapter.imageRequestPricing('deepseek-vision', 'deepseek-chat'), undefined);
-    assert.equal(adapter.imageRequestTarget('deepseek-vision', 'deepseek-chat', { mediaType: 'image/png' }), undefined);
+    const target = adapter.imageRequestTarget('deepseek-vision', 'deepseek-chat', { mediaType: 'image/png', width: 640, height: 480, bytes: 12345 });
+    assert.deepEqual(target, { width: 640, height: 480, maxImageBytes: 12345, imageTargetBytes: 12345 });
   } finally {
     dispose();
   }
