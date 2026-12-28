@@ -97,6 +97,9 @@ export function buildHubPayload(item, { orchestrator, cfg, persistent = false })
     tier: item.tier,
     effort: item.effort,
     cwd: item.workDir,
+    ...(typeof merged.workspace_id === 'string' && merged.workspace_id.trim() !== ''
+      ? { workspace_id: merged.workspace_id.trim() }
+      : {}),
     source: orchestrator,
     preset: item.effectivePreset,
     permission: perm.permission,

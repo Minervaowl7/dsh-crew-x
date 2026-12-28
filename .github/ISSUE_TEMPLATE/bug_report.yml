@@ -10,14 +10,14 @@ body:
     id: dsh-crew-version
     attributes:
       label: dsh-crew-x version
-      placeholder: "e.g. 0.7.0"
+      placeholder: "e.g. 0.8.0"
     validations:
       required: true
   - type: input
     id: dsh-version
     attributes:
       label: DeepSeek Harness (DSH) version
-      placeholder: "e.g. 0.3.0-rc.3"
+      placeholder: "e.g. 0.4.0-rc.1 / 0.3.x"
     validations:
       required: true
   - type: input

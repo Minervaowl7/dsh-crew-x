@@ -11,6 +11,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.0] - 2026-12-27
+
+> **DSH 0.3.x / 0.4.x Dual Compatibility, Runtime Hardening & 50%+ Static Context Slimming:** extends host support to DSH `0.3.0-rc.3 ~ 0.4.x` (`engines.dsh`: `>=0.3.0-rc.3 <0.5.0-0`), resolves Cordis 4.3, vision, watchdog, `workspace/session-stop`, `version-mismatch`, and WorkBuddy / `opencode-go` probe issues (P0/P1), delivers all 5 P2 compatibility improvements (`agentTeams`, `workspace_id`, async `readEvents()`, built-in preset localization, `./icon` export), slims MCP schemas + `templates/playbook.core.md` to **14,196 chars** (~3.5k tokens, >50% reduction), and folds `available_providers` by default behind `include_providers`.
+>
+> **DSH 0.3.x / 0.4.x 双轨兼容、运行时加固与静态上下文瘦身超 50%：** 宿主兼容范围扩展至 DSH `0.3.0-rc.3 ~ 0.4.x`（`engines.dsh`: `>=0.3.0-rc.3 <0.5.0-0`），修复 Cordis 4.3、视觉桥、看门狗、`workspace/session-stop`、`version-mismatch` 与 WorkBuddy / `opencode-go` 双兼容探针（P0/P1），落地全部 5 项 P2 兼容增强（`agentTeams`、`workspace_id`、异步 `readEvents()`、内置预设英文名本地化、`./icon` 导出），将 7 个 MCP Schema + `templates/playbook.core.md` 合并静态开销压缩至 **14,196 字符**（约 3.5k tokens，砍半以上），并默认折叠 `available_providers`（通过 `include_providers` 按需展开）。
+
+### Added & Changed
+
+- **DSH `0.3.x` / `0.4.x` dual compatibility** (`package.json`): widened `engines.dsh` to `>=0.3.0-rc.3 <0.5.0-0` and added `"./icon": "./docs/assets/icon-180.png"` under `package.json#exports`.
+- **Static context slimming (>50% reduction)** (`src/server.mjs`, `templates/playbook.core.md`, 4 synced host playbooks): slimmed all 7 MCP tool schemas (~17.7 KB → **7,403 chars**) and `templates/playbook.core.md` (~17.8 KB → **6,793 chars**), bringing combined static context to **14,196 chars** (~3.5k tokens), and documented `SESSION_BUSY` concurrency guidance for persistent sessions (parallel subagents with distinct `session_id`s on serial MCP hosts).
+- **Compact `dsh_worker_config` provider summary (Decision 2)** (`src/server.mjs`): `dsh_worker_config({})` now folds `available_providers` into a compact `available_providers_summary` (`{ count, ids, truncated?, hint }`, capped at 16 IDs) by default while still validating `/providers` silently so `providers_warning` stays intact; pass read-only `include_providers: true` to expand the full model list (not persisted in session overrides).
+- **Optional `workspace_id` passthrough for DSH 0.4 Workspace v3** (`src/server.mjs`, `src/hub/one-shot-runner.mjs`, `src/hub/persistent-runner.mjs`, `src/hub/persistent-sessions.mjs`, `src/types.d.ts`): added non-blank optional `workspace_id` on `dsh_swarm_worker` for multi-workspace same-`cwd` setups while keeping `cwd` validation intact; Hub resolves via `wsRegistry.get` with warn+fallback to `resolveByPath(cwd)` when lookup or `attachSession` fails.
+- **DSH 0.4 `agentTeams` isolation** (`src/hub/one-shot-runner.mjs`, `src/hub/persistent-runner.mjs`): appends `team/mode` disabled during `agents.create` setup (plus post-create `setEnabled(agent, false)` fallback) so `agent-team.defaultEnabled` never leaks into worker sessions; no-op on DSH 0.3 where `agentTeams` is absent.
+- **Async `session.readEvents()` compatibility migration** (`src/hub/persistent-sessions.mjs`, `src/hub/persistent-runner.mjs`): introduced `readSessionEvents()` and async preset/approval resolvers preferring DSH 0.4's `session.readEvents()` while retaining sync `snapshotEvents()` / `resolvePersistedSessionPreset()` / `resolvePersistedApprovalPolicy()` exports for DSH 0.3 compatibility.
+- **Built-in preset localization without `trust` field** (`src/client/index.tsx`): `resolvePresetLabel()` localizes shipped built-in preset IDs when `trust === 'system'` or when `trust` is omitted and the name is blank, matches the ID, or matches a shipped built-in name — preserving user custom renames and non-system presets.
+- **Version, docs, host config & manifest sync**: bumped all 4 version anchors (`package.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `src/server.mjs`) to `0.8.0` and synchronized `README.md`, `README.zh.md`, `SECURITY.md`, `CONTRIBUTING.md`, GitHub issue templates, `docs/PATTERN-AUDIT.md`, and all 4 host `dsh-config` docs.
+
+- **双轨兼容、上下文瘦身与 P2 增强：** `engines.dsh` 放宽为 `>=0.3.0-rc.3 <0.5.0-0` 并新增 `package.json#exports["./icon"]`；7 个 MCP Schema（~17.7 KB → **7,403 字符**）与 `templates/playbook.core.md`（~17.8 KB → **6,793 字符**）合并瘦身至 **14,196 字符**（约 3.5k tokens），并补入持久会话 `SESSION_BUSY` 并发指引；`dsh_worker_config({})` 默认将 `available_providers` 折叠为紧凑 `available_providers_summary`（传 `include_providers: true` 展开全量列表，后端仍静默核对 `/providers` 保留 `providers_warning`）；新增 `dsh_swarm_worker` 可选非空 `workspace_id`（`wsRegistry.get` 失败自动告警回退 `resolveByPath`）、`agentTeams`（`agent-team.defaultEnabled`）隔离、异步 `session.readEvents()` 兼容迁移（保留同步导出兼容 0.3），以及前端缺失 `trust` 字段时的内置 Preset 英文名本地化（保留用户自定义改名）。
+
+### Fixed
+
+- **P0 — Cordis 4.3 question handoff hook registration** (`src/worker-question.mjs`): switched `agentCtx.on(..., true)` to `{ prepend: true }` so unattended worker question handoff remains compatible with Cordis 4.3.
+- **P1 — Turn watchdog hook dispatch shape** (`src/hub/watchdogs.mjs`): updated `fireTurnWatchdog` to cancel/terminate with `kind: 'hook'` for DSH 0.4 compatibility.
+- **P1 — Vision adapter `imageRequestTarget` & native multimodal skip** (`src/vision-route.mjs`): returned a non-empty normalized `{ width, height, maxImageBytes, imageTargetBytes }` target from `imageRequestTarget()`, added abort guards, and skipped vision-bridge transcription when the active non-bridge model declares `'image'` in `inputModalities`.
+- **P1 — `workspace/session-stop` graceful teardown** (`src/hub/index.mjs`): subscribed to `workspace/session-stop` with `{ prepend: true }` accepting `{ sessionId }` / `{ sessionIds }` (and string/array forms) to close matching persistent sessions (including `-wt` `dshSessionId` and `resumeInFlight` tombstoning) and cancel/drain matching one-shot jobs in parallel before sibling listeners run.
+- **P1 — Managed Hub `version-mismatch` exit diagnosis** (`src/hub-launcher.mjs`): detected `version-mismatch` strictly within the current boot's redacted log tail (isolating stale pre-boot logs and disabling diagnosis on boot-lock timeouts) and appended actionable CLI upgrade guidance.
+- **P1 — `provider-probe` dual compatibility for WorkBuddy & `opencode-go`** (`src/provider-probe.mjs`): first invokes `llm.stream` omitting `sessionId` for `dsh-connect-workbuddy@5.43.6+`, and retries once with a unique `dsh-crew-probe-${nonce}` `sessionId` on non-timeout failure so `opencode-go` (Issue #11) continues passing connectivity probes.
+
+- **P0/P1 核心修复：** `worker-question.mjs` 改为 Cordis 4.3 `{ prepend: true }`；`watchdogs.mjs` 的 `fireTurnWatchdog` 补齐 `kind: 'hook'`；`vision-route.mjs` 的 `imageRequestTarget` 返回非空规范化契约并在原生多模态模型上跳过转写（含 abort 守卫）；`hub/index.mjs` 监听 `workspace/session-stop` 兼容 `{ sessionId }` / `{ sessionIds }`，优雅释放活跃持久会话（含 `-wt` `dshSessionId` 与 `resumeInFlight`）并取消运行中 one-shot；`hub-launcher.mjs` 在当前启动脱敏日志片段内隔离检测 `version-mismatch` 并输出 CLI 升级诊断；`provider-probe.mjs` 首次省略 `sessionId` 兼容 `dsh-connect-workbuddy@5.43.6+`，若报错且未超时则回退唯一 `sessionId` 重试一次兼顾 `opencode-go`（Issue #11）。
+
+---
+
 ## [0.7.1] - 2026-12-24
 
 > **Protocol Hardening, Summary Parser Resilience & Full Documentation Alignment:** closes a top-level MCP Zod schema stripping bypass of `M-03`, hardens summary parsing against short model preambles and stale Hub `summary_missing` flags, and aligns all 4 host playbooks/config docs, UI copy, templates, and SVG diagrams with `v0.7.x`.

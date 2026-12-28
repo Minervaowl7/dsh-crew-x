@@ -605,6 +605,95 @@ export class WorkerRegistry {
     return reapIdleSessionsImpl(this, now);
   }
 
+  async handleWorkspaceSessionStop(payloadOrIds) {
+    const rawIds = [];
+    if (Array.isArray(payloadOrIds)) {
+      rawIds.push(...payloadOrIds);
+    } else if (typeof payloadOrIds === 'string') {
+      rawIds.push(payloadOrIds);
+    } else if (payloadOrIds !== null && typeof payloadOrIds === 'object') {
+      if (payloadOrIds.sessionId !== undefined) rawIds.push(payloadOrIds.sessionId);
+      if (Array.isArray(payloadOrIds.sessionIds)) rawIds.push(...payloadOrIds.sessionIds);
+    }
+    if (rawIds.length === 0) return;
+
+    const idSet = new Set();
+    for (const raw of rawIds) {
+      const id = nonBlank(raw);
+      if (id !== null) idSet.add(id);
+    }
+    if (idSet.size === 0) return;
+
+    // Kick off every matching teardown synchronously before the first await so
+    // persistent closes do not delay cancelling running one-shot jobs (avoiding
+    // races with sibling workspace/session-stop listeners and keeping bounded
+    // total latency under DSH's deleteReleaseTimeoutMs).
+    const tasks = [];
+    const closedIds = new Set();
+    for (const rec of [...this.persistentSessions.values()]) {
+      if (rec.status === 'closing' || rec.status === 'closed') continue;
+      const dshSessionId = nonBlank(rec.dshSessionId);
+      if (!idSet.has(rec.sessionId) && (dshSessionId === null || !idSet.has(dshSessionId))) continue;
+      closedIds.add(rec.sessionId);
+      tasks.push(
+        this.closePersistentSession(rec.sessionId, { reason: 'workspace-session-stop' }).catch((err) => {
+          this.ctx?.logger?.warn?.(
+            `dsh-crew: workspace/session-stop failed to close persistent session ${rec.sessionId}: ${err?.message ?? err}`,
+          );
+        }),
+      );
+    }
+
+    for (const resumingId of [...this.resumeInFlight.keys()]) {
+      if (closedIds.has(resumingId)) continue;
+      if (!idSet.has(resumingId) && !idSet.has(`${resumingId}-wt`)) continue;
+      tasks.push(
+        this.closePersistentSession(resumingId, { reason: 'workspace-session-stop' }).catch((err) => {
+          this.ctx?.logger?.warn?.(
+            `dsh-crew: workspace/session-stop failed to tombstone resuming session ${resumingId}: ${err?.message ?? err}`,
+          );
+        }),
+      );
+    }
+
+    for (const job of [...this.jobs.values()]) {
+      if (job.persistent || job.settled) continue;
+      const jobSessionId = nonBlank(job.sessionId);
+      let matched = jobSessionId !== null && idSet.has(jobSessionId);
+      if (!matched && job._sessionIds instanceof Set) {
+        for (const sid of job._sessionIds) {
+          if (idSet.has(sid)) { matched = true; break; }
+        }
+      }
+      if (!matched) continue;
+      if (job.status === 'running' || job.status === 'needs_input') {
+        tasks.push(
+          this.cancel(job.id).catch((err) => {
+            this.ctx?.logger?.warn?.(
+              `dsh-crew: workspace/session-stop failed to cancel job ${job.id}: ${err?.message ?? err}`,
+            );
+          }),
+        );
+      } else if (job.promise && typeof job.promise.then === 'function') {
+        // Belt-and-braces: a sibling listener already ended the turn while
+        // one-shot-runner is still flushing/disposing its handle. Wait bounded
+        // by disposeTimeoutMs so the session write handle is closed before returning.
+        tasks.push(
+          new Promise((resolve) => {
+            const timer = setTimeout(resolve, this.disposeTimeoutMs);
+            timer.unref?.();
+            Promise.resolve(job.promise).finally(() => {
+              clearTimeout(timer);
+              resolve();
+            });
+          }),
+        );
+      }
+    }
+
+    if (tasks.length > 0) await Promise.allSettled(tasks);
+  }
+
   async cancel(id) {
     const job = this.jobs.get(id);
     if (!job) return undefined;
@@ -720,6 +809,17 @@ export async function apply(ctx) {
       await hub.dispose();
       return () => {};
     }
+  }
+
+  if (typeof ctx.on === 'function') {
+    const offSessionStop = ctx.on('workspace/session-stop', async (payload) => {
+      try {
+        await hub.handleWorkspaceSessionStop(payload);
+      } catch (err) {
+        ctx.logger?.warn?.(`dsh-crew: workspace/session-stop handler failed: ${err?.message ?? err}`);
+      }
+    }, { prepend: true });
+    if (typeof offSessionStop === 'function') disposers.push(offSessionStop);
   }
 
   // Multimodal bridge: register describe_image / generate_image for the DS model.

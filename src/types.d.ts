@@ -146,6 +146,8 @@ export interface DispatchSpec {
   persistent?: boolean;
   sessionId?: string;
   session_id?: string;
+  workspace_id?: string | null;
+  workspaceId?: string | null;
   createWorktree?: (opts: { cwd: string; jobId: string }) => Promise<any>;
   removeWorktree?: (wt: any) => Promise<any>;
   worktreeBaseDir?: string;
@@ -197,6 +199,7 @@ export interface BlockedAction {
 export interface JobRecord {
   id: string;
   sessionId?: string;
+  _sessionIds?: Set<string>;
   tier: string;
   model: string;
   provider?: string;
@@ -374,6 +377,7 @@ export interface PersistentSessionRecord {
   };
   dshSessionId: string;
   effectiveCwd: string;
+  workspaceId?: string | null;
   worktreePath: string | null;
   isolation: string | null;
   degradedFrom: string | null;

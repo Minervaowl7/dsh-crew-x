@@ -403,11 +403,21 @@ function readProfilePackage(pkgPath) {
   }
 }
 
+const VERSION_MISMATCH_RE = /version-mismatch/i;
+// Keep the diagnostic free of literal `@deepseek-ai/*` package specifiers so
+// the bundled `lib/server.mjs` passes the host-runtime-free smoke gate.
+const VERSION_MISMATCH_HINT = 'Diagnosis: local DSH data storage appears to have been upgraded by a newer DSH Desktop version while the global `dsh` CLI is too old (version-mismatch). Upgrade the global `dsh` CLI to match your DSH Desktop version (or install the `next` channel CLI) and retry.';
+
 /** Append the managed-hub log tail to a failure message (no trailing newline). */
-function withLogTail(message, logFile, minOffset = 0) {
+function withLogTail(message, logFile, minOffset = 0, { diagnose = true } = {}) {
   const currentTail = minOffset > 0 ? readLogTailSince(logFile, minOffset) : '';
   const tail = currentTail.trim() !== '' ? currentTail : readLogTail(logFile);
-  return tail.trim() === '' ? message : `${message}\n${tail}`.trim();
+  if (tail.trim() === '') return message;
+  const combined = `${message}\n${tail}`.trim();
+  const diagnosticTail = minOffset > 0 ? currentTail : tail;
+  return diagnose && VERSION_MISMATCH_RE.test(diagnosticTail)
+    ? `${combined}\n${VERSION_MISMATCH_HINT}`
+    : combined;
 }
 
 /**
@@ -552,7 +562,9 @@ export function ensureManagedWebHub(options = {}) {
       if (reusable(peer)) return hubResult(peer.entry, peer.info, profile, true);
 
       if (now() >= deadlineMs) {
-        throw new Error(withLogTail(`Timed out waiting for managed web hub boot lock (${bootTimeoutSec}s)`, logFile));
+        throw new Error(
+          withLogTail(`Timed out waiting for managed web hub boot lock (${bootTimeoutSec}s)`, logFile, 0, { diagnose: false }),
+        );
       }
       await effectiveSleep(POLL_MS);
     }

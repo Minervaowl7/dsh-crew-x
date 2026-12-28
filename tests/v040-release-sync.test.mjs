@@ -30,7 +30,7 @@ import { GLOBAL_CONFIG_DEFAULTS } from '../src/config-store.mjs';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 
-const EXPECTED_VERSION = '0.7.1';
+const EXPECTED_VERSION = '0.8.0';
 
 const HUB_CONFIG_KEYS = [
   'hub_target',
@@ -62,7 +62,7 @@ const DOGMAS = [
 // 1. version alignment
 // ---------------------------------------------------------------------------
 
-test('package.json, plugin.json, marketplace.json and server.mjs all report 0.7.1 and pass packaging hygiene', () => {
+test('package.json, plugin.json, marketplace.json and server.mjs all report 0.8.0 and pass packaging hygiene', () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.version, EXPECTED_VERSION, 'package.json version');
   assert.ok(
@@ -107,8 +107,8 @@ test('package.json, plugin.json, marketplace.json and server.mjs all report 0.7.
   const server = read('src', 'server.mjs');
   assert.match(
     server,
-    /new McpServer\(\{\s*name:\s*'dsh-crew-x',\s*version:\s*'0\.7\.1'\s*\}\)/,
-    "src/server.mjs must declare new McpServer({ name: 'dsh-crew-x', version: '0.7.1' })",
+    /new McpServer\(\{\s*name:\s*'dsh-crew-x',\s*version:\s*'0\.8\.0'\s*\}\)/,
+    "src/server.mjs must declare new McpServer({ name: 'dsh-crew-x', version: '0.8.0' })",
   );
   assert.equal(
     /new McpServer\([^)]*version:\s*'0\.3\.\d'/.test(server),
@@ -417,7 +417,7 @@ test('all four host config docs document every hub_* key and the routing guards'
   );
 });
 
-test('all four playbooks list the hub_* parameters and the --hub-url watcher flag without doctrine', () => {
+test('all four playbooks keep the --hub-url watcher flag without doctrine', () => {
   const playbooks = [
     ['commands', 'playbook.md'],
     ['agy', 'skills', 'dsh-playbook', 'SKILL.md'],
@@ -429,9 +429,6 @@ test('all four playbooks list the hub_* parameters and the --hub-url watcher fla
     const label = parts.join('/');
     const text = read(...parts);
 
-    for (const key of HUB_CONFIG_KEYS) {
-      assert.ok(text.includes(key), `${label} must list ${key} in the dsh_worker_config parameter set`);
-    }
     for (const required of ['--hub-url', 'hub-boot.lock', 'HUB_SHUTTING_DOWN']) {
       assert.ok(text.includes(required), `${label} must document ${required}`);
     }

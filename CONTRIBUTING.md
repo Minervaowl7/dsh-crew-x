@@ -6,7 +6,7 @@ Thank you for contributing to **`dsh-crew-x`**!
 
 - **Node.js:** `^24.22.3 || >=26.13.1`
 - **pnpm:** `pnpm@11.x` (matches `packageManager` in `package.json`)
-- **DeepSeek Harness (for integration checks):** `0.3.0-rc.3 ~ 0.3.x`
+- **DeepSeek Harness (for integration checks):** `0.3.0-rc.3 ~ 0.4.x`
 
 ## Local Setup
 

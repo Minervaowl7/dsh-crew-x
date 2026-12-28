@@ -916,7 +916,10 @@ test('dsh_worker_config reports the resolved hub WITHOUT auto-starting one', asy
       assert.equal(cfg.payload.active_hub_kind, null);
       assert.equal(cfg.payload.hub_target, 'web', 'the CONFIG value must not be overwritten by the resolved kind');
       assert.deepEqual(fakeDsh.invocations(), [], 'a read-only config call must never spawn a hub');
-      assert.equal(cfg.payload.available_providers, null);
+      assert.equal(cfg.payload.available_providers, undefined);
+      assert.equal(cfg.payload.available_providers_summary, null);
+      const cfgExpanded = await mcp.callTool('dsh_worker_config', { include_providers: true });
+      assert.equal(cfgExpanded.payload.available_providers, null);
     } finally {
       await mcp.stop();
     }

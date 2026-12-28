@@ -1,6 +1,6 @@
 # PATTERN-AUDIT — dsh-crew (2026-09-06)
 
-> **Historical Snapshot**: This document records the pre-fork audit baseline of upstream `ZSeven-W/dsh-crew` on 2026-09-06 (when the MCP server exposed 6 tools). In the `dsh-crew-x` fork the MCP surface expanded to **8 tools** in v0.2.0 (`dsh_worker_probe` and `dsh_session_close`), and v0.3.0 merged the two dispatch tools into `dsh_swarm_worker` for a **7-tool** surface; `npm test` has since expanded to 56 test files. Everything below describes the upstream baseline, not the current surface.
+> **Historical Snapshot**: This document records the pre-fork audit baseline of upstream `ZSeven-W/dsh-crew` on 2026-09-06 (when the MCP server exposed 6 tools). In the `dsh-crew-x` fork the MCP surface expanded to **8 tools** in v0.2.0 (`dsh_worker_probe` and `dsh_session_close`), and v0.3.0 merged the two dispatch tools into `dsh_swarm_worker` for a **7-tool** surface; `npm test` has since expanded to 61 test files. Everything below describes the upstream baseline, not the current surface.
 
 Audit against the six dsh-qa failure patterns (doc drift / boundary sanity / timing
 assumptions / honesty of status / evidence integrity / coverage illusion).
