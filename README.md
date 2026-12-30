@@ -401,7 +401,11 @@ Available on any MCP host in **DSH Hub** mode (opt-in via DSH Settings or `dsh_w
 7. **Summary offload vs full inline return — where are offloaded reports stored?**
    Pick whichever fits your workflow: outputs exceeding any positive `inline_max_chars` (default `50000`, or `0` to force offload) are saved under `<cwd>/.dsh-reports/` (auto-added to `.gitignore` in Git repos except on `read-only` tasks, falling back to `~/.config/dsh-crew/reports/<workspace-slug>/` if needed) and return a summary + 1-based `report_index` line ranges. When you need the complete output immediately without reading a file again, pass `full_reply: true` (returns the body inline; the Hub may still write the report file) or `inline_max_chars: -1` (keeps the body inline and skips disk write for `done` jobs; non-`done` jobs still write a diagnostic report).
 8. **Long-running unattended tasks aborting early**
-   Relax limits explicitly on that dispatch: set `timeout_seconds: 7200`, `stall_timeout_sec: 0` (or a large window), and leave `max_steps: null` / `max_output_tokens: null`.
+   For that dispatch, set `timeout_seconds: 7200`, `stall_timeout_sec: 0` (or a large window), and leave `max_steps: null` / `max_output_tokens: null`.
+
+   For unattended read-only audits, `on_approval: "deny"` automatically rejects escalations. Five consecutive denials stop the job with `approval_denied_loop`. Each request counts, even within one `run_code` call. A step without denials resets the streak. No fixed step cap is required.
+
+   Direct Hub clients can set `max_approval_denials` per job, batch item or persistent turn (`0` disables the breaker). MCP and global settings use the default. If you set `max_steps`, the Hub asks the worker to finish on its last allowed step. A complete system prompt can suppress the hint. Exceeding the cap still stops the job with `budget_exceeded` and may leave only partial output.
 
 </details>
 
@@ -464,7 +468,7 @@ Exit codes: `0` settled · `1` bad arguments, unreachable Hub, or all requested 
   "custom_tiers": [],                                // Custom named tiers [{ id, provider, model, preset }] (explicit opt-in)
   "report_dir": "",                                  // Empty = <cwd>/.dsh-reports/
   "stall_timeout_sec": 180,                          // Silence watchdog in seconds on session/event + meaningful assistant-stream chunks (0 disables; MCP/config max 7200, internal hub clamp 86400)
-  "on_approval": "abort",                            // abort | deny | wait (deny is for unattended read-only; built-in 5 consecutive denials circuit breaker, no max_steps needed; avoid as global default for Windows auto writes)
+  "on_approval": "abort",                            // abort | deny | wait (avoid a global deny for Windows auto writes)
   "max_steps": null,                                 // Hard step cap (null = unlimited)
   "max_output_tokens": null,                         // Hard output token cap (null = unlimited)
   "inline_max_chars": 50000,                         // >0 threshold | 0 force offload | -1 inline full body (skips disk write for done; non-done still writes report)

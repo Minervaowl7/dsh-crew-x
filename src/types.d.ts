@@ -165,6 +165,7 @@ export interface DispatchSpec {
   maxSteps?: number | null;
   max_output_tokens?: number | null;
   maxOutputTokens?: number | null;
+  /** Direct Hub dispatch only. Zero disables the breaker for this job or turn. */
   max_approval_denials?: number | null;
   maxApprovalDenials?: number | null;
   origin?: OriginInfo | null;
@@ -254,7 +255,7 @@ export interface JobRecord {
   deniedApprovals?: BlockedAction[];
   _hadApprovalDenialInStep?: boolean;
   _inStep?: boolean;
-  _lastDeniedCallId?: string | null;
+  _guardAbort?: Promise<void>;
   maxApprovalDenials?: number;
   aclDetected?: boolean;
   _allowAutoDegrade?: boolean;
@@ -360,6 +361,8 @@ export interface JobView {
   reasoning_tokens?: number;
   blockedAction?: BlockedAction | null;
   approvalDenials?: number;
+  consecutiveApprovalDenials?: number;
+  maxApprovalDenials?: number;
   deniedApprovals?: BlockedAction[];
   questions?: unknown;
   activity?: {
@@ -383,6 +386,7 @@ export interface PersistentSessionRecord {
     assembled: TierBinding | undefined;
   };
   dshSessionId: string;
+  openedSessionId?: string;
   effectiveCwd: string;
   workspaceId?: string | null;
   worktreePath: string | null;

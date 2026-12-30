@@ -11,12 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Issue #12 — Consecutive denial-loop circuit breaker, read-only auto-deny guidance & final-step wrap-up hint** (`src/hub/job-guards.mjs`, `src/hub/watchdogs.mjs`, `src/hub/one-shot-runner.mjs`, `src/hub/persistent-runner.mjs`, `src/hub/index.mjs`, `templates/playbook.core.md`, `src/client/copy.ts`):
-  - Added an independent consecutive denied-approval circuit breaker for `on_approval: "deny"` (`DEFAULT_MAX_CONSECUTIVE_APPROVAL_DENIALS = 5`, configurable via `max_approval_denials`, `0` disables) that settles stuck denial loops with `stopReason: "approval_denied_loop"` (including PTC `run_code` steps that catch rejected `fl_bash` calls) while resetting the streak on denial-free steps and cleanly releasing persistent sessions.
-  - Added dynamic `system-prompt/assemble` guidance (`installWorkerPromptGuidance`) that informs `read-only` + `deny` workers not to retry rejected inline shell/interpreter commands and warns `max_steps`-bounded workers on their final allowed step (`step + 1 >= maxSteps`) to stop calling tools and emit their complete final summary (retiring sections cleanly when a persistent turn changes policy/budget).
-  - Decoupled `templates/playbook.core.md` (all 4 synced host playbooks), `src/client/copy.ts`, and `README*.md` from pairing `on_approval: "deny"` with fixed `max_steps` caps.
-
-- **Issue #12 — 独立审批拒绝熔断、只读自动拒绝引导与步数上限末步收口提示：** 为 `on_approval: "deny"` 新增独立连续拒绝熔断（默认连续 `5` 次拒绝以 `stopReason: "approval_denied_loop"` 中止，支持 `max_approval_denials` 覆盖或填 `0` 关闭，覆盖 PTC `run_code` 捕获拒绝报错的步内场景，并在无拒绝步骤后清零计数、正常释放持久会话）；通过 `system-prompt/assemble` 在 `read-only` + `deny` 会话中提示模型勿重试被自动拒绝的内联脚本命令，并在配置 `max_steps` 时于最后允许步前注入收口提示以避免硬杀丢弃全部成果（持久会话切换策略/预算时自动退场）；同步解除四端 Playbook、UI 文案与 README 中 `deny` 强绑 `max_steps` 的建议。
+- **Issue #12** — With `on_approval: "deny"`, five consecutive denials stop a job with `approval_denied_loop`. A denial-free step resets the streak. Direct Hub requests can override `max_approval_denials` per job or turn (`0` disables it). Persistent turns can resume the saved session after an abort.
+- Read-only workers receive guidance about rejected scripts. A final-step reminder asks bounded workers to summarize before the hard `max_steps` stop. Both hints respect complete system prompts and expire when the next turn changes policy or budget.
+- **问题 #12** — `on_approval: "deny"` 下连续拒绝 5 次触发 `approval_denied_loop`，完成无拒绝步骤后清零。直接调用 Hub 可逐任务或逐轮设置 `max_approval_denials`（`0` 关闭）。中止后可继续原持久会话。
+- 只读自动拒绝模式会提示模型避免重试受限脚本。设置 `max_steps` 时，末步提示模型总结，超限仍会中止。完整系统提示词优先，下一轮会按新策略和预算撤回过期提示。
 
 ---
 

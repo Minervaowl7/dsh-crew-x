@@ -2692,6 +2692,158 @@ test('R10-2: applyStreamFrame rejects empty deltas and error finish chunks witho
 
 // ---------- Issue #12: independent denial-loop circuit breaker & prompt guidance ----------
 
+async function runDenialEvents(events) {
+  const fake = makeCtx({
+    onFollowup({ emit }) {
+      for (const [type, data] of events) emit(type, data);
+      emit('turn/end', { reason: { kind: 'completed' } });
+    },
+  });
+  const job = await makeRegistry(fake).spawn({
+    task: 'audit', cwd: WORKSPACE, on_approval: 'deny', maxApprovalDenials: 2,
+  });
+  await job.promise;
+  return job;
+}
+
+test('Issue #12: Hub dispatch overrides apply per batch item and per turn', async () => {
+  const registry = makeConfiguredRegistry(makeCtx(), { max_approval_denials: 3 });
+  const spec = { task: 'audit', cwd: WORKSPACE, on_approval: 'deny' };
+  const jobs = await registry.spawnBatch([spec, { ...spec, max_approval_denials: 0 }]);
+  await Promise.all(jobs.map((job) => job.promise));
+  assert.deepEqual(jobs.map((job) => job.maxApprovalDenials), [3, 0]);
+  const first = await registry.spawn({ ...spec, persistent: true, maxApprovalDenials: 1 });
+  await first.promise;
+  const next = await registry.spawnPersistentTurn({ ...spec, sessionId: first.sessionId });
+  await next.promise;
+  assert.equal(first.maxApprovalDenials, 1);
+  assert.equal(next.maxApprovalDenials, 3);
+});
+
+test('Issue #12: replayed approval IDs count once, distinct asks on one PTC call still count', async () => {
+  const job = await runDenialEvents([
+    ['approval/asked', { id: 'a', callId: 'ptc' }],
+    ['approval/asked', { id: 'a', callId: 'ptc' }],
+    ['approval/asked', { id: 'b', callId: 'ptc' }],
+  ]);
+  assert.deepEqual(job.deniedApprovals.map((a) => a.id), ['a', 'b']);
+  assert.equal(job.stopReason, 'approval_denied_loop');
+});
+
+test('Issue #12: user cancellation owns the job before the runtime emits a late denial', async () => {
+  let ready = false;
+  const fake = makeCtx({
+    onFollowup({ emit, agent }) {
+      ready = true;
+      agent.cancel = () => emit('approval/asked', { id: 'late' });
+      return never();
+    },
+  });
+  const registry = makeRegistry(fake, { maxApprovalDenials: 1 });
+  const job = await registry.spawn({ task: 'cancel', cwd: WORKSPACE, on_approval: 'deny' });
+  assert.ok(await until(() => ready));
+  await registry.cancel(job.id);
+  assert.equal(job.maxApprovalDenials, 1);
+  assert.equal(job.approvalDenials, 0);
+  assert.equal(job.stopReason, 'cancelled');
+  assert.equal(fake.log.disposes, 1);
+});
+
+test('Issue #12: late approvals after turn/end cannot replace a completed answer', async () => {
+  const job = await runDenialEvents([
+    ['turn/end', { reason: { kind: 'completed' } }],
+    ['approval/asked', { id: 'late' }],
+  ]);
+  assert.equal(job.approvalDenials, 0);
+  assert.equal(job.status, 'done');
+});
+
+test('Issue #12: parallel and unpaired results cannot clear denials without a clean step', async () => {
+  const job = await runDenialEvents([
+    ['tool/call', { name: 'read', callId: 'r' }],
+    ['tool/call', { name: 'run_code', callId: 'ptc' }],
+    ['approval/asked', { id: 'a', callId: 'nested' }],
+    ['tool/result', { callId: 'ptc' }],
+    ['tool/result', { callId: 'r' }],
+    ['tool/result', { callId: 'stale' }],
+    ['approval/asked', { id: 'b' }],
+  ]);
+  assert.equal(job.stopReason, 'approval_denied_loop');
+});
+
+test('Issue #12: a separate successful read clears the streak, a duplicate step/end cannot', async () => {
+  const job = await runDenialEvents([
+    ['approval/asked', { id: 'a' }],
+    ['tool/call', { name: 'read', callId: 'r' }],
+    ['tool/result', { callId: 'r' }],
+    ['step/start', { turn: 1, step: 1 }],
+    ['approval/asked', { id: 'b' }],
+    ['step/end', { turn: 1, step: 1 }],
+    ['step/end', { turn: 1, step: 1 }],
+    ['approval/asked', { id: 'c' }],
+  ]);
+  assert.equal(job.approvalDenials, 3);
+  assert.equal(job.stopReason, 'approval_denied_loop');
+});
+
+for (const persistent of [false, true]) {
+  test('Issue #12: denial burst owns settlement through concurrent ' + (persistent ? 'close' : 'cancel'), async () => {
+    let release;
+    const teardown = new Promise((resolve) => { release = resolve; });
+    const fake = makeCtx({
+      dispose: () => teardown,
+      onFollowup({ emit }) {
+        for (let i = 0; i < 8; i++) emit('approval/asked', { id: String(i), callId: 'same-ptc' });
+        return never();
+      },
+    });
+    const registry = makeRegistry(fake);
+    const job = await registry.spawn({ task: 'burst', cwd: WORKSPACE, persistent, on_approval: 'deny' });
+    assert.ok(await until(() => fake.log.disposes === 1));
+    const stop = persistent ? registry.closePersistentSession(job.sessionId) : registry.cancel(job.id);
+    await sleep(5);
+    const settledEarly = job.settled;
+    release();
+    await stop;
+    assert.equal(settledEarly, false);
+    assert.equal(job.stopReason, 'approval_denied_loop');
+    assert.equal(job.approvalDenials, 5);
+    assert.equal(fake.log.cancels.length, 1);
+    assert.equal(fake.log.disposes, 1);
+    assert.equal(job.settleSeq, 1);
+  });
+}
+
+function promptHook(job) {
+  let hook;
+  hubMod.installWorkerPromptGuidance({ on(_event, fn) { hook = fn; } }, job);
+  return (base = { sections: [] }) => hook(base, {}, async () => base);
+}
+
+test('Issue #12: retry in the penultimate step, disabled breaker and complete prompts', async () => {
+  const job = { permission: 'read-only', onApproval: 'deny', maxApprovalDenials: 0, step: 1, _inStep: true, maxSteps: 2 };
+  const assemble = promptHook(job);
+  const retry = await assemble();
+  assert.equal(retry.sections.length, 1);
+  assert.match(retry.sections[0].text, /fl_bash/);
+  assert.doesNotMatch(retry.sections[0].text, /will abort/);
+  const complete = { sections: [{ name: 'fixed', complete: true, text: 'fixed' }] };
+  assert.equal(await assemble(complete), complete);
+  job._inStep = false;
+  assert.match((await assemble()).sections.at(-1).text, /step 2 of 2/);
+});
+
+test('Issue #12: fresh handle retires stale sections on every admission attempt', async () => {
+  const assemble = promptHook({ persistent: true, onApproval: 'abort', step: 0, maxSteps: null });
+  const stale = { name: hubMod.STEP_BUDGET_FINAL_SECTION, text: 'stale' };
+  for (const base of [{ sections: [stale, stale] }, { sections: [] }]) {
+    const { sections } = await assemble(base);
+    assert.deepEqual(sections.map((s) => s.name), [hubMod.READONLY_DENY_GUIDANCE_SECTION, hubMod.STEP_BUDGET_FINAL_SECTION]);
+    assert.ok(sections.every((s) => s.retire));
+  }
+});
+
+
 test('Issue #12: resolveMaxApprovalDenials & facade re-exports validate bounds and fall through on unusable values', () => {
   assert.equal(guards.DEFAULT_MAX_CONSECUTIVE_APPROVAL_DENIALS, 5);
   assert.equal(hubMod.DEFAULT_MAX_CONSECUTIVE_APPROVAL_DENIALS, 5);
@@ -2704,6 +2856,7 @@ test('Issue #12: resolveMaxApprovalDenials & facade re-exports validate bounds a
   assert.equal(resolveDenials([]), 5);
   assert.equal(resolveDenials([{ value: 0 }]), 0, 'explicit 0 disables the circuit breaker');
   assert.equal(resolveDenials([{ value: '0' }]), 0);
+  assert.equal(resolveDenials([{ value: '1e-400' }]), 5, 'numeric underflow must not disable the breaker');
   assert.equal(resolveDenials([{ value: 3.9 }]), 3);
   assert.equal(resolveDenials([{ value: '7' }]), 7);
   assert.equal(resolveDenials([{ value: 0.5 }, { value: 4 }]), 4, 'fraction < 1 must not floor to 0 and disable breaker');
@@ -2752,6 +2905,11 @@ test("Issue #12: on_approval: 'deny' aborts stuck consecutive denial loops at de
   const view = registry.view(job, true);
   assert.equal(view.blockedAction, undefined);
   assert.equal(view.approvalDenials, 5);
+  assert.equal(view.consecutiveApprovalDenials, 5);
+  assert.equal(view.maxApprovalDenials, 5);
+  const report = readFileSync(view.report_path, 'utf8');
+  assert.match(report, /stopReason: approval_denied_loop/);
+  assert.match(report, /5 consecutive denied approvals/);
   assert.equal(view.deniedApprovals.length, 5);
 });
 
@@ -2941,7 +3099,7 @@ test('Issue #12: installWorkerPromptGuidance injects read-only deny + final-step
       }
 
       // Turn 2: workspace-write + on_approval: 'abort' + max_steps: null
-      // First assemble retires both previously-committed sections; second emits neither
+      // Both assemblies request retirement. DSH filters already-retired names.
       snapshots.push(await runAssembleChain(built.listeners, { sections: [{ name: 'base', order: 0, text: 'base' }], variables: {} }));
       emit('step/start', { turn: 2, step: 1 });
       snapshots.push(await runAssembleChain(built.listeners, { sections: [{ name: 'base', order: 0, text: 'base' }], variables: {} }));
@@ -2977,14 +3135,14 @@ test('Issue #12: installWorkerPromptGuidance injects read-only deny + final-step
 
   const findSec = (snap, name) => snap.sections.filter((s) => s.name === name);
 
-  // Snapshot 0: Turn 1 step 1 -> readonly-deny active, step-budget-final absent
+  // Snapshot 0: Turn 1 step 1 -> readonly-deny active, step-budget-final inactive
   const ro0 = findSec(snapshots[0], hubMod.READONLY_DENY_GUIDANCE_SECTION);
   assert.equal(ro0.length, 1);
   assert.equal(ro0[0].interpolate, false);
   assert.equal(ro0[0].retire, undefined);
   assert.match(ro0[0].text, /python -c/i);
   assert.match(ro0[0].text, /consecutive approval denials/i);
-  assert.equal(findSec(snapshots[0], hubMod.STEP_BUDGET_FINAL_SECTION).length, 0);
+  assert.equal(findSec(snapshots[0], hubMod.STEP_BUDGET_FINAL_SECTION)[0].retire, true);
 
   // Snapshot 1: Turn 1 final step -> both active, deduped to 1 entry each
   const final1 = findSec(snapshots[1], hubMod.STEP_BUDGET_FINAL_SECTION);
@@ -3009,7 +3167,6 @@ test('Issue #12: installWorkerPromptGuidance injects read-only deny + final-step
   assert.equal(finalRetire[0].retire, true);
   assert.equal(finalRetire[0].interpolate, false);
 
-  // Snapshot 4: Turn 2 step 1 second assemble -> neither emitted again
-  assert.equal(findSec(snapshots[4], hubMod.READONLY_DENY_GUIDANCE_SECTION).length, 0);
-  assert.equal(findSec(snapshots[4], hubMod.STEP_BUDGET_FINAL_SECTION).length, 0);
+  // A discarded assembly must not consume either retirement.
+  assert.deepEqual(snapshots[4].sections, snapshots[3].sections);
 });

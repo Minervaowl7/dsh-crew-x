@@ -165,6 +165,7 @@ export class WorkerRegistry {
     /** @type {Map<string, import('../types.d.ts').JobRecord>} */
     this.jobs = new Map();
     this.nextId = 1;
+    this.maxApprovalDenials = resolveMaxApprovalDenials([{ value: options.maxApprovalDenials }]);
     this.shard = shard;
     const configuredDisposeMs = options.disposeTimeoutMs ?? this.disposeTimeoutMs;
     this.disposeTimeoutMs = Number.isFinite(Number(configuredDisposeMs)) && Number(configuredDisposeMs) >= 0
@@ -237,6 +238,8 @@ export class WorkerRegistry {
       ...(job.blockedAction ? { blockedAction: job.blockedAction } : {}),
       ...((job.approvalDenials ?? 0) > 0 ? {
         approvalDenials: job.approvalDenials,
+        consecutiveApprovalDenials: job.consecutiveApprovalDenials,
+        maxApprovalDenials: job.maxApprovalDenials,
         deniedApprovals: Array.isArray(job.deniedApprovals) ? [...job.deniedApprovals] : [],
       } : {}),
       ...(job.dispose_warning ? { dispose_warning: job.dispose_warning } : {}),
@@ -712,13 +715,14 @@ export class WorkerRegistry {
   async cancel(id) {
     const job = this.jobs.get(id);
     if (!job) return undefined;
+    if (job._guardAbort) await job._guardAbort;
     if (job.settled) return job;
     if (job.status !== 'running' && job.status !== 'needs_input') return job;
     const rec = job.persistent === true ? this.persistentSessions.get(job.sessionId) : undefined;
     if (!job._aborting) {
+      job._aborting = true;
       try { job.handle?.agent?.cancel?.({ kind: 'user' }); } catch {}
     }
-    job._aborting = true;
     this.clearTurnWatchdog(job);
     this.clearStallWatchdog(job);
     if (rec === undefined) {
@@ -746,6 +750,7 @@ export class WorkerRegistry {
       try { await this.closePersistentSession(rec.sessionId, { reason: 'hub-dispose' }); } catch {}
     }
     for (const job of this.jobs.values()) {
+      if (job._guardAbort) await job._guardAbort;
       if (job.settled) continue;
       if (job.status !== 'running' && job.status !== 'needs_input') continue;
       job._aborting = true;

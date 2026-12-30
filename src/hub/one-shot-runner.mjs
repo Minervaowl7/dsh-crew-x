@@ -159,80 +159,46 @@ export const READONLY_DENY_GUIDANCE_SECTION = 'dsh-crew:readonly-deny-guidance';
 export const STEP_BUDGET_FINAL_SECTION = 'dsh-crew:step-budget-final';
 
 /**
- * Inject turn-scoped worker guidance into DSH's `system-prompt/assemble` hook:
- * 1. Under `permission === 'read-only'` + `onApproval === 'deny'`, explain that
- *    escalated shell commands (such as inline `python -c` / `node -e` / heredocs)
- *    auto-reject under `approval/policy: never`, so the worker pivots immediately
- *    to read-only file/search tools instead of probing syntax variants.
- * 2. When a caller sets `max_steps`, warn the model on its final allowed step
- *    (`job.step + 1 >= job.maxSteps`) before the LLM call runs so it can stop
- *    calling tools and emit its full final summary rather than losing all work
- *    to a hard `budget_exceeded` abort on step `maxSteps + 1`.
- *
- * Emitted sections are explicitly retired (`retire: true`) if a later turn on
- * the same persistent session no longer matches the condition.
+ * DSH assembles before step/start. Reassembly inside an open step must
+ * keep that step's number. Assembly is speculative: only DSH knows which
+ * sections were admitted, including those persisted before a Hub restart.
  */
 export function installWorkerPromptGuidance(agentCtx, getJob) {
-  const emitted = new Set();
+  const currentJob = typeof getJob === 'function' ? getJob : () => getJob;
   agentCtx.on('system-prompt/assemble', async (_assembly, _cause, next) => {
+    const job = currentJob();
     const assembled = await next();
-    if (!assembled || typeof assembled !== 'object' || !Array.isArray(assembled.sections)) {
+    if (!Array.isArray(assembled?.sections) || !job || job !== currentJob()
+        || !isJobLive(job) || job._aclDegrading || job._drainingPriorTurn
+        || assembled.sections.some((section) => section?.complete === true)) {
       return assembled;
     }
-    const job = typeof getJob === 'function' ? getJob() : getJob;
-    if (!job || job.settled || job._aborting || job._aclDegrading) {
-      return assembled;
+
+    const readOnlyDeny = job.permission === 'read-only' && job.onApproval === 'deny';
+    const step = (job.step ?? 0) + (job._inStep ? 0 : 1);
+    const finalStep = Number.isInteger(job.maxSteps) && job.maxSteps > 0 && step >= job.maxSteps;
+    const sections = assembled.sections.filter((section) =>
+      section?.name !== READONLY_DENY_GUIDANCE_SECTION && section?.name !== STEP_BUDGET_FINAL_SECTION);
+
+    // DSH ignores retirement for names absent from committed state. Reassert
+    // it on persistent turns even if a previous assembly was never admitted.
+    function contribute(name, order, text, retirement) {
+      if (text) sections.push({ name, order, interpolate: false, text });
+      else if (job.persistent) sections.push({ name, order, interpolate: false, retire: true, text: retirement });
     }
 
-    const wantReadOnlyDeny = job.permission === 'read-only' && job.onApproval === 'deny';
-    const wantFinalStep = Number.isInteger(job.maxSteps)
-      && job.maxSteps > 0
-      && ((job.step ?? 0) + 1) >= job.maxSteps;
+    const warning = job.maxApprovalDenials === 1
+      ? ' A single approval denial stops this job.'
+      : job.maxApprovalDenials > 1
+        ? ` The job stops after ${job.maxApprovalDenials} consecutive approval denials.`
+        : '';
+    contribute(READONLY_DENY_GUIDANCE_SECTION, 950, readOnlyDeny &&
+      'Read-only sandbox with approval/policy=never. Commands requiring approval are automatically rejected, including escalations from fl_bash inside run_code. Inline scripts (python -c, node -e, heredocs) may require approval. Do not retry rejected commands with different syntax or flags. Use available read-only file and search tools instead.' + warning,
+      'The earlier read-only auto-deny guidance no longer applies. Follow the current sandbox and approval policy.');
+    contribute(STEP_BUDGET_FINAL_SECTION, 951, finalStep &&
+      `This is step ${job.maxSteps} of ${job.maxSteps}, the final allowed step. Do not call any more tools. Give your complete final answer now using the evidence available. Include any required summary block, follow the requested output format and identify unverified work.`,
+      'The previous final-step instruction has expired. Follow the current task and its limits.');
 
-    const updates = [];
-    if (wantReadOnlyDeny) {
-      emitted.add(READONLY_DENY_GUIDANCE_SECTION);
-      updates.push({
-        name: READONLY_DENY_GUIDANCE_SECTION,
-        order: 950,
-        interpolate: false,
-        text: 'Read-only auto-deny policy: this session runs with sandbox/mode=read-only and approval/policy=never. Shell commands that require approval (including inline interpreter invocations such as python -c, node -e, or heredocs, writes, and out-of-sandbox commands) are automatically rejected without review. Do not retry rejected commands with alternate flags or syntax; switch immediately to read-only file and search tools (read, grep, glob, or safe read-only commands). Repeated consecutive approval denials will abort the job.',
-      });
-    } else if (emitted.has(READONLY_DENY_GUIDANCE_SECTION)) {
-      emitted.delete(READONLY_DENY_GUIDANCE_SECTION);
-      updates.push({
-        name: READONLY_DENY_GUIDANCE_SECTION,
-        order: 950,
-        retire: true,
-        interpolate: false,
-        text: 'The earlier read-only auto-deny policy guidance no longer applies for this turn.',
-      });
-    }
-
-    if (wantFinalStep) {
-      const currentStep = Math.min((job.step ?? 0) + 1, job.maxSteps);
-      emitted.add(STEP_BUDGET_FINAL_SECTION);
-      updates.push({
-        name: STEP_BUDGET_FINAL_SECTION,
-        order: 951,
-        interpolate: false,
-        text: `Final step budget notice: this is step ${currentStep} of ${job.maxSteps}, the final allowed step for this task. Do not call any more tools. Immediately write your complete final response based on what you have already inspected, including the required summary block (VERDICT/FINDINGS or CHANGED/VERIFIED/UNVERIFIED), and list any uninspected gaps under NEEDS_INFO or UNVERIFIED.`,
-      });
-    } else if (emitted.has(STEP_BUDGET_FINAL_SECTION)) {
-      emitted.delete(STEP_BUDGET_FINAL_SECTION);
-      updates.push({
-        name: STEP_BUDGET_FINAL_SECTION,
-        order: 951,
-        retire: true,
-        interpolate: false,
-        text: 'The earlier final-step budget limit no longer applies for this turn; normal tool use is allowed.',
-      });
-    }
-
-    if (updates.length === 0) return assembled;
-    const updateNames = new Set(updates.map((section) => section.name));
-    const sections = assembled.sections.filter((section) => !updateNames.has(section?.name));
-    sections.push(...updates);
     return { ...assembled, sections };
   });
 }
@@ -505,7 +471,6 @@ export async function spawnOneShot(registry, {
     deniedApprovals: [],
     _hadApprovalDenialInStep: false,
     _inStep: false,
-    _lastDeniedCallId: null,
     aclDetected: false,
     _allowAutoDegrade: false,
     _aclDegrading: false,
@@ -717,7 +682,6 @@ export async function spawnOneShot(registry, {
       job.deniedApprovals = [];
       job._hadApprovalDenialInStep = false;
       job._inStep = false;
-      job._lastDeniedCallId = null;
       job.aclDetected = false;
       job._aclDegrading = false;
       job._allowAutoDegrade = false;
@@ -744,7 +708,7 @@ export async function spawnOneShot(registry, {
     })
     .finally(async () => {
       registry.clearStallWatchdog(job);
-      if (job._aborting) return;
+      if (job._aborting) return job._guardAbort;
       // M-20: finish bounded handle disposal BEFORE settleJob() wakes waiters
       // and releases callers (keeping settleJob itself synchronous).
       if (job.persistent !== true) {

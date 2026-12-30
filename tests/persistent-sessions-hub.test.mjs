@@ -2532,6 +2532,48 @@ test('R8-7: deny -> abort -> external write never -> abort appends [never, ask, 
   );
 });
 
+test('Issue #12: after denial abort, reopen the existing log and retire its prompt sections', async () => {
+  let resumed;
+  const fake = makeCtx({
+    async onResume({ options, buildAgent, setupCtx }) {
+      const built = buildAgent(
+        { sessionId: options.resumeSessionId },
+        { cwd: ISOLATED_HOME, agentPreset: 'flash-preset' },
+        [{ type: 'approval/policy', data: { policy: 'never' } }],
+      );
+      await options.setup(setupCtx(built));
+      return { agent: built.agent, async dispose() {} };
+    },
+    async onFollowup({ emit, record }) {
+      if (!fake.log.resumes.length) {
+        emit('approval/asked', { id: 'a' });
+        return;
+      }
+      const { listeners } = fake.agents.get(record.sessionId);
+      resumed = await listeners['system-prompt/assemble'][1]({}, {}, async () => ({ sections: [] }));
+      emit('turn/end', { reason: { kind: 'completed' } });
+    },
+  });
+  const registry = makeRegistry(fake);
+  const first = await registry.spawn({
+    persistent: true, task: 'deny', cwd: ISOLATED_HOME, permission: 'read-only',
+    on_approval: 'deny', max_approval_denials: 1, max_steps: 1,
+  });
+  await registry.wait(first.id, 2000);
+  assert.equal(first.stopReason, 'approval_denied_loop');
+  fake.ctx.agents.create = async () => { throw new Error('session already exists'); };
+  const second = await registry.spawnPersistentTurn({
+    sessionId: first.sessionId, task: 'resume', on_approval: 'abort',
+  });
+  await second.promise;
+  assert.equal(second.status, 'done', second.error);
+  assert.deepEqual(fake.log.resumes, [{ sessionId: first.sessionId }]);
+  assert.equal(second.maxApprovalDenials, 5);
+  assert.equal(fake.log.appends.at(-1).policy, 'ask');
+  assert.equal(resumed.sections.length, 2);
+  assert.ok(resumed.sections.every((s) => s.retire === true));
+});
+
 test('Issue #12: recoverPersistentSessionOnce installs worker prompt guidance on resumed handles', async () => {
   let assembledOnResume = null;
   const fake = makeCtx({
@@ -2572,7 +2614,8 @@ test('Issue #12: recoverPersistentSessionOnce installs worker prompt guidance on
   await turn.promise;
 
   assert.equal(turn.status, 'done');
-  const names = (assembledOnResume?.sections ?? []).map((s) => s.name);
+  const names = assembledOnResume.sections.filter((s) => !s.retire).map((s) => s.name);
+  assert.match(assembledOnResume.sections.find((s) => s.name === 'dsh-crew:step-budget-final').text, /step 1 of 1/);
   assert.ok(names.includes('dsh-crew:readonly-deny-guidance'));
   assert.ok(names.includes('dsh-crew:step-budget-final'));
 });

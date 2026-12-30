@@ -182,14 +182,30 @@ export function installRecordEventListeners(registry, rec, agentCtx, isOwner = (
   });
 }
 
-/** Open a fresh runtime for a record (first turn, recovery, or re-created after degradation). */
+// Strict Cordis contexts require get('agent'). Only legacy mocks expose .agent.
+function sessionFromSetup(agentCtx, agent) {
+  return agent?.session
+    ?? (typeof agentCtx?.get === 'function' ? agentCtx.get('agent')?.session : agentCtx?.agent?.session);
+}
+
+/** Open a runtime for a new session, a disposed handle or an ACL retry. */
 export async function openAgentHandle(registry, rec, { attemptCwd, attemptSessionId, presetId, turnJob }) {
   const handleRef = { current: null };
-  const handle = await registry.ctx.agents.create({
-    sessionId: attemptSessionId,
-    meta: { cwd: attemptCwd, ...(presetId === undefined ? {} : { agentPreset: presetId }) },
+  // A guard can dispose a handle without deleting its durable session.
+  // A new ACL worktree uses a different ID and still needs create().
+  const resume = rec.openedSessionId === attemptSessionId && typeof registry.ctx.agents.resume === 'function';
+  const options = {
     agentOptions: registry.agentOptionsFor(rec),
     setup: async (agentCtx, agent) => {
+      if (resume) {
+        const session = sessionFromSetup(agentCtx, agent);
+        validateSessionTurnBinding({
+          expectedCwd: session?.header?.cwd,
+          actualCwd: attemptCwd,
+          expectedPreset: await resolvePersistedSessionPresetAsync(session),
+          explicitPreset: presetId,
+        });
+      }
       installModelSelection(agentCtx, rec.selectionRef);
       const job = () => (handleRef.current !== null && rec.handle === handleRef.current ? rec.activeJob : null);
       installWorkerPromptGuidance(agentCtx, job);
@@ -205,12 +221,20 @@ export async function openAgentHandle(registry, rec, { attemptCwd, attemptSessio
         () => handleRef.current !== null && rec.handle === handleRef.current,
       );
     },
-  });
+  };
+  const handle = resume
+    ? await registry.ctx.agents.resume({ ...options, resumeSessionId: attemptSessionId })
+    : await registry.ctx.agents.create({
+        ...options,
+        sessionId: attemptSessionId,
+        meta: { cwd: attemptCwd, ...(presetId === undefined ? {} : { agentPreset: presetId }) },
+      });
   if (isTurnLive(registry, rec, turnJob) && registry.ctx.get('agentTeams') !== undefined) {
     await disableAgentTeamAfterCreate(registry, handle?.agent);
   }
   handleRef.current = handle;
   if (isTurnLive(registry, rec, turnJob)) {
+    rec.openedSessionId = attemptSessionId;
     rec.handle = handle;
     turnJob.handle = handle;
   }
@@ -464,7 +488,7 @@ export function startPersistentTurn(registry, rec, spec) {
     dispose_warning: null,
     lastEventAt: null,
     lastEventMs: Date.now(),
-    _drainingPriorTurn: rec.handle !== null,
+    _drainingPriorTurn: rec.handle !== null || rec.openedSessionId === rec.dshSessionId,
     lastTool: null,
     streamState: 'idle',
     blockedAction: null,
@@ -473,7 +497,6 @@ export function startPersistentTurn(registry, rec, spec) {
     deniedApprovals: [],
     _hadApprovalDenialInStep: false,
     _inStep: false,
-    _lastDeniedCallId: null,
     modifiedFiles: [],
     _modifiedFilesSet: new Set(),
     _pendingWriteCalls: new Map(),
@@ -584,7 +607,6 @@ export function startPersistentTurn(registry, rec, spec) {
     job.deniedApprovals = [];
     job._hadApprovalDenialInStep = false;
     job._inStep = false;
-    job._lastDeniedCallId = null;
     job.aclDetected = false;
     job._aclDegrading = false;
     job._allowAutoDegrade = false;
@@ -616,7 +638,7 @@ export function startPersistentTurn(registry, rec, spec) {
     .finally(() => {
       registry.clearTurnWatchdog(job);
       registry.clearStallWatchdog(job);
-      if (job._aborting) return;
+      if (job._aborting) return job._guardAbort;
       settleJob(registry, job, {
         status: job.status === 'running' ? 'failed' : job.status,
         error: job.error ?? undefined,
@@ -854,12 +876,7 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
       resumeSessionId: rec.dshSessionId,
       agentOptions: registry.agentOptionsFor(rec),
       setup: async (agentCtx, agent) => {
-        // DSH 0.3 passes `(agent.ctx, agent)` where `agentCtx` is a strict Cordis
-        // Context Proxy that throws if `.agent` is read directly without inject.
-        // Prefer the explicit `agent` arg, then Cordis `agentCtx.get('agent')`,
-        // falling back to `.agent` only on legacy plain mocks without `.get()`.
-        const session = agent?.session
-          ?? (typeof agentCtx?.get === 'function' ? agentCtx.get('agent')?.session : agentCtx?.agent?.session);
+        const session = sessionFromSetup(agentCtx, agent);
         const persistedPresetFromLog = await resolvePersistedSessionPresetAsync(session);
         try {
           validateSessionTurnBinding({
@@ -909,6 +926,7 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
       throw new HubRequestError('session is closed', { status: 409, code: 'SESSION_CLOSED' });
     }
     handleRef.current = handle;
+    rec.openedSessionId = rec.dshSessionId;
     rec.handle = handle;
     rec.turns = countTurnEnds(events);
     rec.preset = findPersistedSessionPreset(events, resumedSession) ?? rec.preset ?? null;
@@ -992,6 +1010,7 @@ export async function closePersistentSession(registry, sessionId, { reason, only
   saveClosedSessions(registry.closedSessionsFile, registry.closedSessions);
   registry.publish();
   try {
+    if (active?._guardAbort) await active._guardAbort;
     if (handle !== null) await registry.disposeJobHandle(active, handle, { publish: false });
   } finally {
     if (active !== null && active !== undefined && !active.settled) {

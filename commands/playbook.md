@@ -27,9 +27,9 @@ Decision layer only — schemas live in MCP tool definitions. Override defaults 
 - **External CLIs (`worker="agy"|"grok"`)**: explicit opt-in only. Both bypass permissions (`agy`: `--dangerously-skip-permissions --mode accept-edits`; `grok`: `--permission-mode bypassPermissions`), count as `"full-access"` vs `DSH_CREW_MAX_PERMISSION`, and reject explicit `permission` (omit it). `grok` skips repo-local MCP servers in untrusted dirs (use `cd` or `--trust`).
 - **Persistent sessions**: single-task, opt-in (`persistent_sessions: true`), blocking only (no `tasks[]`, `wait: false`, CLIs, or offline Hub). Concurrent turns on the same `session_id` fail with `SESSION_BUSY`. On serial MCP hosts, run parallel persistent sessions via parallel subagents with distinct `session_id`s; use `tasks[]` + `wait: false` + `dsh-watch.mjs` for stateless parallelism.
 - **Recipes**:
-  - *Read-only audit*: `allow_concurrent_cwd: true`, `permission: "read-only"`, `on_approval: "deny"` (optional `preset_readonly`; built-in 5-denial loop breaker, leave `max_steps: null`), `inline_max_chars: 0` (read `report_index` slices).
+  - *Read-only audit*: `allow_concurrent_cwd: true`, `permission: "read-only"`, `on_approval: "deny"` (optional `preset_readonly`), `max_steps: null`, `inline_max_chars: 0` (read `report_index` slices).
   - *Windows write*: `permission: "auto"` (`workspace-write`, temp git worktree on ACL failure). Run `node --test --test-isolation=none` in sandbox to avoid `spawn EPERM`.
-  - *Unattended bounded*: `stall_timeout_sec` (default `180`, `0` disables), `on_approval: "abort"|"deny"` (`deny` auto-breaks after 5 consecutive denials without needing `max_steps`; avoid as global default for Windows `auto` writes).
+  - *Unattended bounded*: `stall_timeout_sec` (default `180`, `0` disables), `on_approval: "abort"|"deny"` (`deny` stops after 5 consecutive denials, even in one step). A denial-free step resets the count. Avoid global `deny` for Windows `auto` writes.
   - *Unattended long*: `timeout_seconds` ≤ `7200`, `stall_timeout_sec: 0`, `max_steps: null`, `max_output_tokens: null`.
 
 ## 3. Brief & summary templates

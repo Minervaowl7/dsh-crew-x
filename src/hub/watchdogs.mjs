@@ -135,27 +135,19 @@ export function applyStreamFrame(job, frame) {
   return frame.type;
 }
 
-function activeToolNameFor(activeTools, callId) {
-  if (!(activeTools instanceof Map)) return null;
-  if (callId !== null && activeTools.has(callId)) return activeTools.get(callId) ?? null;
-  const anonKey = [...activeTools.keys()].find((k) => typeof k === 'symbol');
-  if (callId === null && anonKey !== undefined) return activeTools.get(anonKey) ?? null;
-  if (activeTools.size === 1 && (callId === null || anonKey !== undefined)) {
-    return [...activeTools.values()][0] ?? null;
-  }
-  return null;
-}
-
 function retireActiveTool(activeTools, callId) {
   if (!(activeTools instanceof Map)) return null;
-  if (callId !== null && activeTools.has(callId)) {
-    activeTools.delete(callId);
-  } else {
-    const anonKey = [...activeTools.keys()].find((k) => typeof k === 'symbol');
-    if (callId === null && anonKey !== undefined) activeTools.delete(anonKey);
-    else if (activeTools.size === 1 && (callId === null || anonKey !== undefined)) activeTools.clear();
+  let key = callId;
+  if (!activeTools.has(key)) {
+    const anonymous = [...activeTools.keys()].find((k) => typeof k === 'symbol');
+    if (callId === null && anonymous !== undefined) key = anonymous;
+    else if (activeTools.size === 1 && (callId === null || anonymous !== undefined)) {
+      key = activeTools.keys().next().value;
+    } else return null;
   }
-  return [...activeTools.values()].at(-1) ?? null;
+  const name = activeTools.get(key);
+  activeTools.delete(key);
+  return name;
 }
 
 /**
@@ -185,10 +177,11 @@ export function applyJobEvent(job, event, markAcl) {
       job.currentTool = null;
       job._inStep = false;
       job._hadApprovalDenialInStep = false;
-      job._lastDeniedCallId = null;
+      job.consecutiveApprovalDenials = 0;
       job._activeTools?.clear?.();
       break;
     case 'step/start':
+      if (job._inStep && job.step === event.data?.step && job.turn === event.data?.turn) break;
       job.turn = event.data?.turn ?? job.turn;
       job.step = event.data?.step ?? job.step;
       job.streamState = 'idle';
@@ -198,6 +191,8 @@ export function applyJobEvent(job, event, markAcl) {
       job._activeTools?.clear?.();
       break;
     case 'step/end':
+      if (!job._inStep || (event.data?.step != null && event.data.step !== job.step)
+          || (event.data?.turn != null && event.data.turn !== job.turn)) break;
       if (!job._hadApprovalDenialInStep) job.consecutiveApprovalDenials = 0;
       job._hadApprovalDenialInStep = false;
       job._inStep = false;
@@ -212,6 +207,8 @@ export function applyJobEvent(job, event, markAcl) {
       job.toolCalls += 1;
       if (name !== null) {
         if (!(job._activeTools instanceof Map)) job._activeTools = new Map();
+        // Without step events, overlapping calls form one batch.
+        if (!job._inStep && job._activeTools.size === 0) job._hadApprovalDenialInStep = false;
         job._activeTools.set(callId ?? Symbol('tool-call'), name);
         job.currentTool = name;
         job.lastTool = name;
@@ -247,21 +244,13 @@ export function applyJobEvent(job, event, markAcl) {
         recordModifiedPaths(job._modifiedFilesSet, { pendingPath, metaPaths, cwd: job.cwd ?? null });
         job.modifiedFiles = [...job._modifiedFilesSet];
       }
-      const completedTool = activeToolNameFor(job._activeTools, callId);
-      job.currentTool = retireActiveTool(job._activeTools, callId);
-      // In real DSH runs (`_inStep === true`), the streak resets on `step/end`
-      // only when the whole step was denial-free, so PTC `run_code` scripts (or
-      // parallel tool batches) that mix a succeeding tool with a denied `fl_bash`
-      // cannot hide a denial loop. Step-less flows still reset on a genuine
-      // non-`run_code` tool success that was not the denied call itself.
-      if (
-        !job._inStep
-        && !failed
-        && completedTool !== 'run_code'
-        && (callId === null || callId !== job._lastDeniedCallId)
-      ) {
+      const completedTool = retireActiveTool(job._activeTools, callId);
+      job.currentTool = job._activeTools ? [...job._activeTools.values()].at(-1) ?? null : null;
+      // Only a matched, clean batch can reset a step-less stream. A PTC
+      // wrapper can succeed even when a nested approval was denied.
+      if (!job._inStep && !job._hadApprovalDenialInStep && !failed
+          && completedTool && completedTool !== 'run_code' && job._activeTools.size === 0) {
         job.consecutiveApprovalDenials = 0;
-        job._hadApprovalDenialInStep = false;
       }
       break;
     }
@@ -427,46 +416,30 @@ export function clearStallWatchdog(job) {
 }
 
 /**
- * The worker went silent: reclaim the job instead of waiting forever.
- *
- * Order matters. `_aborting` is set and both timers are cleared FIRST, so the
- * attempt's own `finally` and any late event see a job that is already being
- * taken down and stand aside. Only then is the handle cancelled (best effort:
- * a wedged runtime may not answer) and disposed under the time budget, and
- * only then does the job settle — a caller released by `settleJob` must never
- * observe a half-torn-down job.
+ * Claim the terminal outcome synchronously. Cancel, close and shutdown must
+ * join this bounded teardown, even if agent.cancel emits events reentrantly.
  */
-export async function fireStallWatchdog(registry, job, rec = null) {
-  if (!job || job.settled || job._aborting) return;
+async function abortJob(registry, job, rec, stopReason, error) {
+  if (!job || job.settled || job._aborting || (rec && !stillOwnsTurn(rec, job))) return;
   job._aborting = true;
-  const stallError = formatStallError(job);
   registry.clearStallWatchdog(job);
-  try { job.handle?.agent?.cancel?.({ kind: 'hook', reason: 'stalled' }); } catch {}
+  registry.clearTurnWatchdog?.(job);
   const handle = job.handle;
   job.handle = null;
-  // A persistent turn's runtime lives on the RECORD, not only on the job: if
-  // this timeout is the one that owns the handle, the record must forget it
-  // too, or every later turn would reuse a disposed runtime.
-  if (rec !== null && rec !== undefined && rec.handle === handle) rec.handle = null;
-  // The terminal state must be written no matter how the teardown goes: a
-  // throwing dispose would otherwise leave the job forever `running` (and its
-  // callers blocked in `?wait=`). `_aborting` keeps the attempt's own
-  // `finally` out of the way, so this is the only writer.
-  let timedOut = false;
-  try {
-    timedOut = await registry.disposeJobHandle(job, handle, { publish: false });
-  } finally {
-    settleJob(registry, job, {
-      status: 'failed',
-      stopReason: 'stalled',
-      error: stallError,
-      result: job.texts.at(-1) ?? '',
-      rec,
-    });
-    // The handle teardown happened BEFORE the terminal state existed; publish
-    // once more so the shard carries `dispose_timed_out` WITH the settled job.
-    if (timedOut) registry.publish();
-  }
+  if (rec && rec.handle === handle) rec.handle = null;
+  job._guardAbort = Promise.resolve().then(async () => {
+    try {
+      await registry.disposeJobHandle(job, handle, { publish: false });
+    } finally {
+      settleJob(registry, job, { status: 'failed', stopReason, error, rec });
+    }
+  });
+  try { handle?.agent?.cancel?.({ kind: 'hook', reason: stopReason }); } catch {}
+  return job._guardAbort;
+}
+
+export async function fireStallWatchdog(registry, job, rec = null) {
+  return abortJob(registry, job, rec, 'stalled', formatStallError(job));
 }
 
 /**
@@ -539,72 +512,14 @@ export function installAgentEventListeners(registry, agentCtx, { getJob, rec = n
  * budgets are separate from the stall and wall-clock watchdogs, which answer
  * different questions (silence, and elapsed time).
  *
- * Order matters and mirrors `fireStallWatchdog`: `_aborting` and both timers
- * are cleared FIRST, so the attempt's own `finally`, a late event, and a
- * concurrently firing watchdog all stand aside; the handle is then cancelled
- * best-effort and disposed under the time budget; and only then is the
- * terminal state written. `settleJob` keeps `modifiedFiles`, `tokens`, `step`
- * and `texts` exactly as they stood, because the partial work is the most
- * useful thing a caller can get back from a budget stop.
+ * The final-step prompt is advisory. Crossing either limit still aborts.
  */
 export async function abortForBudget(registry, job, rec = null, reason = 'budget exceeded') {
-  if (!job || job.settled || job._aborting) return;
-  job._aborting = true;
-  registry.clearStallWatchdog(job);
-  try { job.handle?.agent?.cancel?.({ kind: 'hook', reason: 'budget_exceeded' }); } catch {}
-  const handle = job.handle;
-  job.handle = null;
-  // Same rule as the stall/approval paths: a persistent record that this
-  // takeover disposes must not keep pointing at the dead runtime.
-  if (rec !== null && rec !== undefined && rec.handle === handle) rec.handle = null;
-  // `settleJob` runs in `finally`: a teardown that throws must not leave the
-  // job `running` (and its `?wait=` callers blocked) forever.
-  let timedOut = false;
-  try {
-    timedOut = await registry.disposeJobHandle(job, handle, { publish: false });
-  } finally {
-    settleJob(registry, job, {
-      status: 'failed',
-      stopReason: 'budget_exceeded',
-      error: reason,
-      result: job.texts.at(-1) ?? '',
-      rec,
-    });
-    // The teardown happened BEFORE the terminal state existed; publish once
-    // more so the shard carries `dispose_timed_out` WITH the settled job.
-    if (timedOut) registry.publish();
-  }
+  return abortJob(registry, job, rec, 'budget_exceeded', reason);
 }
 
-/**
- * Stop an `on_approval: 'deny'` job caught in a consecutive approval-denial loop.
- *
- * Keeps `deny` independent from hard `max_steps` caps: a healthy read-only audit
- * can run as many steps as needed while an unrecovered denial streak fails fast
- * with `stopReason: 'approval_denied_loop'`, preserving `approvalDenials`,
- * `deniedApprovals`, `modifiedFiles`, `tokens`, and partial `texts`.
- */
 export async function abortForApprovalDenialLoop(registry, job, rec = null, reason = 'approval denial loop') {
-  if (!job || job.settled || job._aborting) return;
-  job._aborting = true;
-  registry.clearStallWatchdog(job);
-  try { job.handle?.agent?.cancel?.({ kind: 'hook', reason: 'approval_denied_loop' }); } catch {}
-  const handle = job.handle;
-  job.handle = null;
-  if (rec !== null && rec !== undefined && rec.handle === handle) rec.handle = null;
-  let timedOut = false;
-  try {
-    timedOut = await registry.disposeJobHandle(job, handle, { publish: false });
-  } finally {
-    settleJob(registry, job, {
-      status: 'failed',
-      stopReason: 'approval_denied_loop',
-      error: reason,
-      result: job.texts.at(-1) ?? '',
-      rec,
-    });
-    if (timedOut) registry.publish();
-  }
+  return abortJob(registry, job, rec, 'approval_denied_loop', reason);
 }
 
 /**
@@ -626,7 +541,12 @@ export async function abortForApprovalDenialLoop(registry, job, rec = null, reas
  */
 export async function handleApprovalAsked(registry, job, event, rec = null) {
   if (!job || job.settled || job._aborting || job._aclDegrading || job.status !== 'running') return;
+  if (job.stopReason != null || job._drainingPriorTurn || (rec && !stillOwnsTurn(rec, job))) return;
   const action = describeBlockedAction(job, event);
+  // One PTC call can ask several times. Deduplicate only request IDs
+  // still in the bounded audit, never the outer tool call ID.
+  if (job.onApproval === 'deny' && action.id != null && action.id !== ''
+      && Array.isArray(job.deniedApprovals) && job.deniedApprovals.some((entry) => entry.id === action.id)) return;
   job.blockedAction = action;
   if (job.onApproval === 'wait') {
     registry.publish();
@@ -654,7 +574,6 @@ export async function handleApprovalAsked(registry, job, event, rec = null) {
     job.approvalDenials = (job.approvalDenials ?? 0) + 1;
     job.consecutiveApprovalDenials = (job.consecutiveApprovalDenials ?? 0) + 1;
     job._hadApprovalDenialInStep = true;
-    job._lastDeniedCallId = action.callId ?? null;
     if (!Array.isArray(job.deniedApprovals)) job.deniedApprovals = [];
     job.deniedApprovals.push(action);
     if (job.deniedApprovals.length > MAX_DENIED_APPROVALS) {
@@ -674,30 +593,8 @@ export async function handleApprovalAsked(registry, job, event, rec = null) {
     registry.publish();
     return;
   }
-  job._aborting = true;
-  registry.clearStallWatchdog(job);
-  try { job.handle?.agent?.cancel?.({ kind: 'hook', reason: 'approval_required' }); } catch {}
-  const handle = job.handle;
-  job.handle = null;
-  // Same rule as the stall path: a persistent record whose runtime this
-  // takeover disposes must not keep pointing at it.
-  if (rec !== null && rec !== undefined && rec.handle === handle) rec.handle = null;
-  const blocked = job.blockedAction;
-  // `settleJob` runs in `finally`: a teardown that throws must not leave the
-  // job `running` with an escalation nobody can answer (fail-closed).
-  let timedOut = false;
-  try {
-    timedOut = await registry.disposeJobHandle(job, handle, { publish: false });
-  } finally {
-    settleJob(registry, job, {
-      status: 'failed',
-      stopReason: 'approval_required',
-      error: `approval required for ${blocked.toolName ?? 'action'}: ${blocked.reason ?? 'escalation requested'}`,
-      result: job.texts.at(-1) ?? '',
-      rec,
-    });
-    if (timedOut) registry.publish();
-  }
+  const reason = `approval required for ${action.toolName ?? 'action'}: ${action.reason ?? 'escalation requested'}`;
+  return abortJob(registry, job, rec, 'approval_required', reason);
 }
 
 /** Cancel one turn's watchdog timer (idempotent, safe on a fired timer). */

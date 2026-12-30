@@ -209,7 +209,11 @@ export function resolveMaxApprovalDenials(candidates, fallback = DEFAULT_MAX_CON
   for (const { value } of candidates) {
     const n = numericCandidate(value);
     if (n === null || n < 0) continue;
-    if (n === 0) return 0;
+    // A tiny nonzero numeric string can underflow to 0 in Number().
+    if (n === 0) {
+      if (typeof value === 'number' || /^0+(?:\.0+)?$/.test(value.trim())) return 0;
+      continue;
+    }
     if (n < 1) continue;
     return Math.floor(n);
   }

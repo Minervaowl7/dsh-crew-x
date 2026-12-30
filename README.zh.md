@@ -400,7 +400,11 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> --mode any|all --coalesce <sec> 
 7. **摘要落档 vs 全量回传怎么选？落档报告存在哪里？**
    按需切换即可：超出任意正数 `inline_max_chars`（默认 `50000`，传 `0` 强制落档）的输出会写入 `<cwd>/.dsh-reports/`（在 Git 仓库中自动维护 `.gitignore`，`read-only` 任务除外；受限回退 `~/.config/dsh-crew/reports/<workspace-slug>/`），仅返回摘要 + 1-based `report_index` 行号区间；若主会话需要直接读取完整报告而不想二次读盘，传 `full_reply: true`（内联返回正文，Hub 侧仍可能落档）或 `inline_max_chars: -1`（全量内联并在 `done` 成功任务上跳过写盘；非 `done` 异常任务仍写入诊断报告）。
 8. **长时间无人值守任务被提前中止**
-   派发时显式放宽限制：`timeout_seconds: 7200`、`stall_timeout_sec: 0`（或更大的窗口），并保持 `max_steps: null`、`max_output_tokens: null`。
+   派发时显式放宽限制：`timeout_seconds: 7200`、`stall_timeout_sec: 0`（或更大的窗口），并保持 `max_steps: null` / `max_output_tokens: null`。
+
+   无人值守的只读审计可用 `on_approval: "deny"` 自动拒绝提权，无需设置固定步数。连续拒绝 5 次后，任务以 `approval_denied_loop` 中止。同一次 `run_code` 中的多次请求分别计数，完成一个没有拒绝的步骤后清零。
+
+   直接调用 Hub 时，可为单个任务、批量任务中的各项或持久会话的每一轮设置 `max_approval_denials`（`0` 关闭熔断）。MCP 和全局配置使用默认阈值。设置 `max_steps` 后，Hub 会提示模型在最后一步给出结论。完整系统提示词可能屏蔽该提示。超限仍会触发 `budget_exceeded`，可能只保留部分输出。
 
 </details>
 
@@ -463,7 +467,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
   "custom_tiers": [],                                // 自定义命名档位 [{ id, provider, model, preset }]（仅显式按需启用）
   "report_dir": "",                                  // 留空则写入 <cwd>/.dsh-reports/
   "stall_timeout_sec": 180,                          // 无 session/event 或有效 assistant-stream 分片进度时的停滞看门狗秒数（0 关闭；MCP/配置上限 7200，Hub 内部上限 86400）
-  "on_approval": "abort",                            // abort | deny | wait（deny 主推无人值守 read-only，内置连续 5 次拒绝自动熔断无需绑 max_steps；勿作 Windows auto 写任务全局默认）
+  "on_approval": "abort",                            // abort | deny | wait（避免将 deny 设为 Windows auto 写任务的全局默认值）
   "max_steps": null,                                 // 单次任务步数上限（null 不限）
   "max_output_tokens": null,                         // 单次任务输出 Token 上限（null 不限）
   "inline_max_chars": 50000,                         // >0 阈值 | 0 强制落档 | -1 全量内联（done 跳过写盘，非 done 仍写诊断报告）
