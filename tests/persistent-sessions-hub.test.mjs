@@ -2532,6 +2532,14 @@ test('R8-7: deny -> abort -> external write never -> abort appends [never, ask, 
   );
 });
 
+async function assembleWorkerPrompt(listeners) {
+  const chain = listeners['system-prompt/assemble'] ?? [];
+  const base = { sections: [], variables: {} };
+  let idx = 0;
+  const run = async () => (idx >= chain.length ? base : chain[idx++](base, undefined, run));
+  return run();
+}
+
 test('Issue #12: after denial abort, reopen the existing log and retire its prompt sections', async () => {
   let resumed;
   const fake = makeCtx({
@@ -2550,7 +2558,7 @@ test('Issue #12: after denial abort, reopen the existing log and retire its prom
         return;
       }
       const { listeners } = fake.agents.get(record.sessionId);
-      resumed = await listeners['system-prompt/assemble'][1]({}, {}, async () => ({ sections: [] }));
+      resumed = await assembleWorkerPrompt(listeners);
       emit('turn/end', { reason: { kind: 'completed' } });
     },
   });
@@ -2590,11 +2598,7 @@ test('Issue #12: recoverPersistentSessionOnce installs worker prompt guidance on
     },
     onFollowup: async ({ emit, record }) => {
       const built = fake.agents.get(record.sessionId);
-      const chain = built.listeners['system-prompt/assemble'] ?? [];
-      let idx = 0;
-      const base = { sections: [{ name: 'base', order: 0, text: 'base' }], variables: {} };
-      const run = async () => (idx >= chain.length ? base : chain[idx++](base, undefined, run));
-      assembledOnResume = await run();
+      assembledOnResume = await assembleWorkerPrompt(built.listeners);
       emit('assistant/message', { message: { content: [{ type: 'text', text: 'resumed ok' }] } });
       emit('turn/end', { reason: { kind: 'completed' } });
     },

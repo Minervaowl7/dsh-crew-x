@@ -193,7 +193,7 @@ export async function openAgentHandle(registry, rec, { attemptCwd, attemptSessio
   const handleRef = { current: null };
   // A guard can dispose a handle without deleting its durable session.
   // A new ACL worktree uses a different ID and still needs create().
-  const resume = rec.openedSessionId === attemptSessionId && typeof registry.ctx.agents.resume === 'function';
+  let resume = rec.openedSessionId === attemptSessionId && typeof registry.ctx.agents.resume === 'function';
   const options = {
     agentOptions: registry.agentOptionsFor(rec),
     setup: async (agentCtx, agent) => {
@@ -222,19 +222,35 @@ export async function openAgentHandle(registry, rec, { attemptCwd, attemptSessio
       );
     },
   };
-  const handle = resume
-    ? await registry.ctx.agents.resume({ ...options, resumeSessionId: attemptSessionId })
-    : await registry.ctx.agents.create({
-        ...options,
-        sessionId: attemptSessionId,
-        meta: { cwd: attemptCwd, ...(presetId === undefined ? {} : { agentPreset: presetId }) },
-      });
+  let handle;
+  if (resume) {
+    try {
+      handle = await registry.ctx.agents.resume({ ...options, resumeSessionId: attemptSessionId });
+    } catch (err) {
+      // DSH can discard an empty log on close. Never silently replace a
+      // recovered session or one that already received a task.
+      if (err?.name !== 'SessionPersistenceNotFoundError' || err.sessionId !== attemptSessionId
+          || rec.submittedSessionId === attemptSessionId || !isTurnLive(registry, rec, turnJob)) throw err;
+      resume = false;
+    }
+  }
+  if (!resume) {
+    handle = await registry.ctx.agents.create({
+      ...options,
+      sessionId: attemptSessionId,
+      meta: { cwd: attemptCwd, ...(presetId === undefined ? {} : { agentPreset: presetId }) },
+    });
+    // A late create can leave a log even when its handle must be disposed.
+    // Never mark a pending create open or change a successor's session ID.
+    if (rec.turns === turnJob.turnIndex && rec.status !== 'closed' && rec.status !== 'closing') {
+      rec.openedSessionId = attemptSessionId;
+    }
+  }
   if (isTurnLive(registry, rec, turnJob) && registry.ctx.get('agentTeams') !== undefined) {
     await disableAgentTeamAfterCreate(registry, handle?.agent);
   }
   handleRef.current = handle;
   if (isTurnLive(registry, rec, turnJob)) {
-    rec.openedSessionId = attemptSessionId;
     rec.handle = handle;
     turnJob.handle = handle;
   }
@@ -325,6 +341,7 @@ export async function runPersistentAttempt(registry, rec, job, {
     if (await bailIfAborted()) return { aclFailed: false };
     job.permission = perm.permission;
     job.effective_sandbox_mode = perm.effective_sandbox_mode;
+    rec.submittedSessionId = attemptSessionId;
     handle.agent.followup(userMessage(task));
     await handle.agent.whenIdle();
     if (!registry.stillOwnsTurn(rec, job) || job.settled || job._aborting) return { aclFailed: false };
@@ -457,8 +474,6 @@ export function startPersistentTurn(registry, rec, spec) {
   const resolvedMaxApprovalDenials = resolveMaxApprovalDenials([
     { value: spec.max_approval_denials },
     { value: spec.maxApprovalDenials },
-    { value: rec.maxApprovalDenials },
-    { value: cfg.max_approval_denials },
     { value: registry.maxApprovalDenials },
   ]);
 
@@ -927,6 +942,7 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
     }
     handleRef.current = handle;
     rec.openedSessionId = rec.dshSessionId;
+    rec.submittedSessionId = rec.dshSessionId;
     rec.handle = handle;
     rec.turns = countTurnEnds(events);
     rec.preset = findPersistedSessionPreset(events, resumedSession) ?? rec.preset ?? null;

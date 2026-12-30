@@ -518,10 +518,6 @@ export async function abortForBudget(registry, job, rec = null, reason = 'budget
   return abortJob(registry, job, rec, 'budget_exceeded', reason);
 }
 
-export async function abortForApprovalDenialLoop(registry, job, rec = null, reason = 'approval denial loop') {
-  return abortJob(registry, job, rec, 'approval_denied_loop', reason);
-}
-
 /**
  * React to an `approval/asked` session event according to `job.onApproval`:
  * - `'wait'`: record `blockedAction` and keep waiting for an external decision.
@@ -582,13 +578,10 @@ export async function handleApprovalAsked(registry, job, event, rec = null) {
     const limit = job.maxApprovalDenials;
     if (Number.isInteger(limit) && limit > 0 && job.consecutiveApprovalDenials >= limit) {
       const toolLabel = action.toolName ?? 'action';
-      const reason = `approval denial loop: ${job.consecutiveApprovalDenials} consecutive denied approvals (limit ${limit}; last tool: ${toolLabel})`;
-      if (typeof registry?.abortForApprovalDenialLoop === 'function') {
-        await registry.abortForApprovalDenialLoop(job, rec, reason);
-      } else {
-        await abortForApprovalDenialLoop(registry, job, rec, reason);
-      }
-      return;
+      const count = job.consecutiveApprovalDenials === 1
+        ? '1 denied approval' : `${job.consecutiveApprovalDenials} consecutive denied approvals`;
+      const reason = `approval denial loop: ${count} (limit ${limit}, last tool: ${toolLabel}). Review deniedApprovals and use allowed tools before retrying.`;
+      return abortJob(registry, job, rec, 'approval_denied_loop', reason);
     }
     registry.publish();
     return;
@@ -664,6 +657,7 @@ export function fireTurnWatchdog(registry, rec, job, ms) {
   }
   registry.clearTurnWatchdog(job);
   const minutes = Math.round((ms / 60_000) * 10) / 10;
+  job._aborting = true;
   try { job.handle?.agent?.cancel?.({ kind: 'hook', reason: 'persistent-turn-timeout' }); } catch {}
   // The terminal state goes through the same idempotent gate as every other
   // path: this also disarms the no-event watchdog, so a turn reclaimed here

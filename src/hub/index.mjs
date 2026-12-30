@@ -64,7 +64,6 @@ import {
   clearStallWatchdog as clearStallWatchdogImpl,
   fireStallWatchdog as fireStallWatchdogImpl,
   abortForBudget as abortForBudgetImpl,
-  abortForApprovalDenialLoop as abortForApprovalDenialLoopImpl,
   handleApprovalAsked as handleApprovalAskedImpl,
   clearTurnWatchdog as clearTurnWatchdogImpl,
   stillOwnsTurn as stillOwnsTurnImpl,
@@ -541,10 +540,6 @@ export class WorkerRegistry {
 
   abortForBudget(job, rec = null, reason = 'budget exceeded') {
     return abortForBudgetImpl(this, job, rec, reason);
-  }
-
-  abortForApprovalDenialLoop(job, rec = null, reason = 'approval denial loop') {
-    return abortForApprovalDenialLoopImpl(this, job, rec, reason);
   }
 
   handleApprovalAsked(job, event, rec = null) {

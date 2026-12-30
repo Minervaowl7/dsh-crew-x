@@ -195,8 +195,9 @@ export function installWorkerPromptGuidance(agentCtx, getJob) {
     contribute(READONLY_DENY_GUIDANCE_SECTION, 950, readOnlyDeny &&
       'Read-only sandbox with approval/policy=never. Commands requiring approval are automatically rejected, including escalations from fl_bash inside run_code. Inline scripts (python -c, node -e, heredocs) may require approval. Do not retry rejected commands with different syntax or flags. Use available read-only file and search tools instead.' + warning,
       'The earlier read-only auto-deny guidance no longer applies. Follow the current sandbox and approval policy.');
-    contribute(STEP_BUDGET_FINAL_SECTION, 951, finalStep &&
-      `This is step ${job.maxSteps} of ${job.maxSteps}, the final allowed step. Do not call any more tools. Give your complete final answer now using the evidence available. Include any required summary block, follow the requested output format and identify unverified work.`,
+    contribute(STEP_BUDGET_FINAL_SECTION, 951, finalStep && (job.maxSteps === 1
+      ? 'This is step 1 of 1. Give your final answer now unless the task requires a tool action. If you call a tool, there is no later step to review its result or report back.'
+      : `This is step ${job.maxSteps} of ${job.maxSteps}, the final allowed step. Do not call any more tools. Give your complete final answer now using the evidence available. Include any required summary block, follow the requested output format and identify unverified work.`),
       'The previous final-step instruction has expired. Follow the current task and its limits.');
 
     return { ...assembled, sections };
@@ -440,7 +441,6 @@ export async function spawnOneShot(registry, {
   const resolvedMaxApprovalDenials = resolveMaxApprovalDenials([
     { value: max_approval_denials },
     { value: maxApprovalDenials },
-    { value: cfg.max_approval_denials },
     { value: registry.maxApprovalDenials },
   ]);
 

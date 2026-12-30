@@ -2707,7 +2707,9 @@ async function runDenialEvents(events) {
 }
 
 test('Issue #12: Hub dispatch overrides apply per batch item and per turn', async () => {
-  const registry = makeConfiguredRegistry(makeCtx(), { max_approval_denials: 3 });
+  const registry = makeRegistry(makeCtx(), { maxApprovalDenials: 3 });
+  const getConfig = registry.getConfig;
+  registry.getConfig = () => ({ ...getConfig(), max_approval_denials: 0 });
   const spec = { task: 'audit', cwd: WORKSPACE, on_approval: 'deny' };
   const jobs = await registry.spawnBatch([spec, { ...spec, max_approval_denials: 0 }]);
   await Promise.all(jobs.map((job) => job.promise));
@@ -2718,6 +2720,83 @@ test('Issue #12: Hub dispatch overrides apply per batch item and per turn', asyn
   await next.promise;
   assert.equal(first.maxApprovalDenials, 1);
   assert.equal(next.maxApprovalDenials, 3);
+});
+
+test('Issue #12: turn timeout keeps its handle when cancel emits a denial synchronously', async () => {
+  const fake = makeCtx({
+    onFollowup({ agent, emit }) {
+      agent.cancel = () => emit('approval/asked', { id: 'late' });
+      return never();
+    },
+  });
+  const registry = makeRegistry(fake, { maxApprovalDenials: 1 });
+  const job = await registry.spawn({ persistent: true, task: 'timeout', cwd: WORKSPACE, on_approval: 'deny' });
+  const rec = registry.persistentSessions.get(job.sessionId);
+  assert.ok(await until(() => fake.log.followups.length === 1));
+  const handle = rec.handle;
+  registry.fireTurnWatchdog(rec, job, 1000);
+  assert.equal(job.stopReason, 'timeout');
+  assert.equal(job.approvalDenials, 0);
+  assert.equal(rec.handle, handle);
+  await registry.closePersistentSession(job.sessionId);
+});
+
+test('Issue #12: a missing log can be recreated only before the first task was submitted', async () => {
+  let starting = true;
+  const fake = makeCtx({
+    whenIdle({ defaultWait }) {
+      if (!starting) return defaultWait();
+      starting = false;
+      return never();
+    },
+    onFollowup({ emit }) {
+      emit('approval/asked', { id: 'denied' });
+    },
+  });
+  fake.ctx.agents.resume = async ({ resumeSessionId }) => {
+    throw Object.assign(new Error('missing log'), { name: 'SessionPersistenceNotFoundError', sessionId: resumeSessionId });
+  };
+  const registry = makeRegistry(fake, { maxApprovalDenials: 1 });
+  const first = await registry.spawn({ persistent: true, task: 'setup', cwd: WORKSPACE });
+  const sessionId = first.sessionId;
+  assert.ok(await until(() => !starting));
+  await registry.fireStallWatchdog(first, registry.persistentSessions.get(sessionId));
+  assert.equal(fake.log.appends.length, 0);
+  const second = await registry.spawnPersistentTurn({ sessionId, task: 'retry', on_approval: 'deny' });
+  await second.promise;
+  assert.equal(second.stopReason, 'approval_denied_loop', second.error);
+  const third = await registry.spawnPersistentTurn({ sessionId, task: 'preserve history' });
+  await third.promise;
+  assert.equal(third.status, 'failed');
+  assert.match(third.error, /missing log/);
+  assert.equal(fake.log.creates.length, 2);
+  assert.equal(fake.log.followups.length, 1);
+});
+
+test('Issue #12: a stall after setup but before create returns can leave a resumable log', async () => {
+  const fake = makeCtx();
+  const registry = makeRegistry(fake);
+  const create = fake.ctx.agents.create;
+  const ready = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  fake.ctx.agents.create = async (options) => {
+    const handle = await create(options);
+    ready.resolve();
+    await release.promise;
+    return handle;
+  };
+  const job = await registry.spawn({ persistent: true, task: 'setup', cwd: WORKSPACE });
+  await ready.promise;
+  await registry.fireStallWatchdog(job, registry.persistentSessions.get(job.sessionId));
+  release.resolve();
+  await job.promise;
+  assert.equal(fake.log.disposes, 1);
+  fake.ctx.agents.create = async () => { throw new Error('session already exists'); };
+  fake.ctx.agents.resume = ({ resumeSessionId, ...options }) =>
+    create({ ...options, sessionId: resumeSessionId, meta: { cwd: WORKSPACE } });
+  const next = await registry.spawnPersistentTurn({ sessionId: job.sessionId, task: 'retry' });
+  await next.promise;
+  assert.equal(next.status, 'done', next.error);
 });
 
 test('Issue #12: replayed approval IDs count once, distinct asks on one PTC call still count', async () => {
@@ -2800,12 +2879,16 @@ for (const persistent of [false, true]) {
     const registry = makeRegistry(fake);
     const job = await registry.spawn({ task: 'burst', cwd: WORKSPACE, persistent, on_approval: 'deny' });
     assert.ok(await until(() => fake.log.disposes === 1));
+    const rec = registry.persistentSessions.get(job.sessionId);
     const stop = persistent ? registry.closePersistentSession(job.sessionId) : registry.cancel(job.id);
-    await sleep(5);
-    const settledEarly = job.settled;
+    if (persistent) {
+      assert.equal(rec.status, 'closing');
+      assert.equal(rec.activeJob, null);
+    }
+    assert.equal(job.settled, false);
     release();
     await stop;
-    assert.equal(settledEarly, false);
+    if (persistent) assert.equal(rec.status, 'closed');
     assert.equal(job.stopReason, 'approval_denied_loop');
     assert.equal(job.approvalDenials, 5);
     assert.equal(fake.log.cancels.length, 1);
@@ -2826,11 +2909,17 @@ test('Issue #12: retry in the penultimate step, disabled breaker and complete pr
   const retry = await assemble();
   assert.equal(retry.sections.length, 1);
   assert.match(retry.sections[0].text, /fl_bash/);
-  assert.doesNotMatch(retry.sections[0].text, /will abort/);
+  assert.doesNotMatch(retry.sections[0].text, /stops? (?:this job|after)/i);
   const complete = { sections: [{ name: 'fixed', complete: true, text: 'fixed' }] };
   assert.equal(await assemble(complete), complete);
   job._inStep = false;
   assert.match((await assemble()).sections.at(-1).text, /step 2 of 2/);
+});
+
+test('Issue #12: the only step still allows a required tool action', async () => {
+  const { sections } = await promptHook({ step: 0, maxSteps: 1 })();
+  assert.match(sections[0].text, /step 1 of 1/);
+  assert.doesNotMatch(sections[0].text, /do not call any more tools/i);
 });
 
 test('Issue #12: fresh handle retires stale sections on every admission attempt', async () => {
@@ -2910,6 +2999,7 @@ test("Issue #12: on_approval: 'deny' aborts stuck consecutive denial loops at de
   const report = readFileSync(view.report_path, 'utf8');
   assert.match(report, /stopReason: approval_denied_loop/);
   assert.match(report, /5 consecutive denied approvals/);
+  assert.match(report, /use allowed tools/i);
   assert.equal(view.deniedApprovals.length, 5);
 });
 
@@ -3068,12 +3158,9 @@ test('Issue #12: installWorkerPromptGuidance injects read-only deny + final-step
     onFollowup: async ({ emit, record }) => {
       turnNo += 1;
       const built = fake.agents.get(record.sessionId);
-      // Model selection remains listener[0] for backward compatibility
-      const legacyAssembled = await built.listeners['system-prompt/assemble'][0]({}, undefined, async () => ({ variables: {} }));
-      assert.equal(legacyAssembled.variables.model, 'flash-model');
-
       // Legacy mock without `sections` stays untouched across the entire chain
       const noSections = await runAssembleChain(built.listeners, { variables: {} });
+      assert.equal(noSections.variables.model, 'flash-model');
       assert.equal(Object.hasOwn(noSections, 'sections'), false);
 
       if (turnNo === 1) {

@@ -387,6 +387,7 @@ export interface PersistentSessionRecord {
   };
   dshSessionId: string;
   openedSessionId?: string;
+  submittedSessionId?: string;
   effectiveCwd: string;
   workspaceId?: string | null;
   worktreePath: string | null;
@@ -402,7 +403,6 @@ export interface PersistentSessionRecord {
   createdAt: number;
   permission?: WorkerPermission;
   stallTimeoutSec?: number;
-  maxApprovalDenials?: number;
   recoveredDegradation?: boolean;
   turnWatchdogTimer?: any;
   [key: string]: unknown;
