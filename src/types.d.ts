@@ -165,6 +165,8 @@ export interface DispatchSpec {
   maxSteps?: number | null;
   max_output_tokens?: number | null;
   maxOutputTokens?: number | null;
+  max_approval_denials?: number | null;
+  maxApprovalDenials?: number | null;
   origin?: OriginInfo | null;
   origin_chain?: OriginHop[];
   origin_depth?: number;
@@ -248,7 +250,12 @@ export interface JobRecord {
   streamState?: StreamState;
   blockedAction?: BlockedAction | null;
   approvalDenials?: number;
+  consecutiveApprovalDenials?: number;
   deniedApprovals?: BlockedAction[];
+  _hadApprovalDenialInStep?: boolean;
+  _inStep?: boolean;
+  _lastDeniedCallId?: string | null;
+  maxApprovalDenials?: number;
   aclDetected?: boolean;
   _allowAutoDegrade?: boolean;
   _aclDegrading?: boolean;
@@ -391,6 +398,7 @@ export interface PersistentSessionRecord {
   createdAt: number;
   permission?: WorkerPermission;
   stallTimeoutSec?: number;
+  maxApprovalDenials?: number;
   recoveredDegradation?: boolean;
   turnWatchdogTimer?: any;
   [key: string]: unknown;

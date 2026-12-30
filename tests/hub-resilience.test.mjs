@@ -1773,6 +1773,7 @@ test("one-shot on_approval: 'deny' appends approval/policy never, records bounde
     cwd: WORKSPACE,
     permission: 'read-only',
     on_approval: 'deny',
+    max_approval_denials: 0,
   });
   await job.promise;
 
@@ -2687,4 +2688,328 @@ test('R10-2: applyStreamFrame rejects empty deltas and error finish chunks witho
     assert.equal(watchdogs.applyStreamFrame(job, { type: 'chunk', chunk }), 'chunk', JSON.stringify(chunk));
     assert.equal(job.streamState, 'streaming');
   }
+});
+
+// ---------- Issue #12: independent denial-loop circuit breaker & prompt guidance ----------
+
+test('Issue #12: resolveMaxApprovalDenials & facade re-exports validate bounds and fall through on unusable values', () => {
+  assert.equal(guards.DEFAULT_MAX_CONSECUTIVE_APPROVAL_DENIALS, 5);
+  assert.equal(hubMod.DEFAULT_MAX_CONSECUTIVE_APPROVAL_DENIALS, 5);
+  assert.equal(hubMod.resolveMaxApprovalDenials, guards.resolveMaxApprovalDenials);
+  assert.equal(typeof hubMod.installWorkerPromptGuidance, 'function');
+  assert.equal(hubMod.READONLY_DENY_GUIDANCE_SECTION, 'dsh-crew:readonly-deny-guidance');
+  assert.equal(hubMod.STEP_BUDGET_FINAL_SECTION, 'dsh-crew:step-budget-final');
+
+  const resolveDenials = guards.resolveMaxApprovalDenials;
+  assert.equal(resolveDenials([]), 5);
+  assert.equal(resolveDenials([{ value: 0 }]), 0, 'explicit 0 disables the circuit breaker');
+  assert.equal(resolveDenials([{ value: '0' }]), 0);
+  assert.equal(resolveDenials([{ value: 3.9 }]), 3);
+  assert.equal(resolveDenials([{ value: '7' }]), 7);
+  assert.equal(resolveDenials([{ value: 0.5 }, { value: 4 }]), 4, 'fraction < 1 must not floor to 0 and disable breaker');
+  assert.equal(resolveDenials([{ value: -2 }, { value: '' }, { value: '  ' }, { value: null }, { value: false }, { value: Number.NaN }]), 5);
+});
+
+test("Issue #12: on_approval: 'deny' aborts stuck consecutive denial loops at default 5 with approval_denied_loop", async () => {
+  const fake = makeCtx({
+    onFollowup: async ({ emit }) => {
+      emit('assistant/message', { message: { content: [{ type: 'text', text: 'partial audit before loop' }] } });
+      for (let i = 1; i <= 8; i += 1) {
+        emit('step/start', { turn: 1, step: i });
+        emit('tool/call', { name: 'fl_bash', callId: `c-${i}` });
+        emit('approval/asked', { id: `req-${i}`, toolName: 'fl_bash', callId: `c-${i}`, reason: `inline python ${i}` });
+        emit('approval/decided', { id: `req-${i}`, outcome: 'rejected' });
+        emit('tool/result', { callId: `c-${i}`, error: 'approval rejected' });
+        emit('step/end', { turn: 1, step: i });
+      }
+      return never();
+    },
+  });
+  const registry = makeRegistry(fake);
+
+  const job = await registry.spawn({
+    task: 'read-only audit without max_steps',
+    cwd: WORKSPACE,
+    permission: 'read-only',
+    on_approval: 'deny',
+    stall_timeout_sec: 0,
+  });
+
+  assert.equal(await until(() => job.settled, 4000), true);
+  assert.equal(job.status, 'failed');
+  assert.equal(job.stopReason, 'approval_denied_loop');
+  assert.match(job.error, /approval denial loop/);
+  assert.match(job.error, /5 consecutive denied approvals/);
+  assert.match(job.error, /fl_bash/);
+  assert.equal(job.blockedAction, null, 'deny settlement clears blockedAction');
+  assert.equal(job.approvalDenials, 5, 'aborts immediately on the 5th denial without running steps 6..8');
+  assert.equal(job.deniedApprovals.length, 5);
+  assert.equal(job.result, 'partial audit before loop');
+  assert.equal(job.stallTimer, null);
+  assert.deepEqual(fake.log.cancels, [{ kind: 'hook', reason: 'approval_denied_loop' }]);
+  assert.equal(fake.log.disposes, 1);
+
+  const view = registry.view(job, true);
+  assert.equal(view.blockedAction, undefined);
+  assert.equal(view.approvalDenials, 5);
+  assert.equal(view.deniedApprovals.length, 5);
+});
+
+test("Issue #12: PTC run_code and mixed-tool steps that catch rejected fl_bash calls still trip approval_denied_loop", async () => {
+  const fake = makeCtx({
+    onFollowup: async ({ emit }) => {
+      for (let i = 1; i <= 6; i += 1) {
+        emit('step/start', { turn: 1, step: i });
+        // Parallel non-denied read succeeds before denied fl_bash, AND run_code returns non-error
+        emit('tool/call', { name: 'read', callId: `r-${i}` });
+        emit('tool/result', { callId: `r-${i}`, message: { content: [{ type: 'tool-result', isError: false }] } });
+        emit('tool/call', { name: 'run_code', callId: `ptc-${i}` });
+        emit('approval/asked', { id: `ptc-req-${i}`, toolName: 'fl_bash', callId: `ptc-${i}`, reason: 'python -c rejected' });
+        emit('approval/decided', { id: `ptc-req-${i}`, outcome: 'rejected' });
+        // JS inside run_code caught the error, so run_code itself finished with isError: false
+        emit('tool/result', { callId: `ptc-${i}`, message: { content: [{ type: 'tool-result', isError: false }] } });
+        emit('step/end', { turn: 1, step: i });
+      }
+      return never();
+    },
+  });
+  const registry = makeRegistry(fake);
+
+  const job = await registry.spawn({
+    task: 'ptc read-only audit',
+    cwd: WORKSPACE,
+    permission: 'read-only',
+    on_approval: 'deny',
+    stall_timeout_sec: 0,
+  });
+
+  assert.equal(await until(() => job.settled, 4000), true);
+  assert.equal(job.status, 'failed');
+  assert.equal(job.stopReason, 'approval_denied_loop');
+  assert.equal(job.approvalDenials, 5);
+  assert.deepEqual(fake.log.cancels, [{ kind: 'hook', reason: 'approval_denied_loop' }]);
+});
+
+test("Issue #12: intermittent denials separated by denial-free steps reset streak and complete cleanly", async () => {
+  const fake = makeCtx({
+    onFollowup: async ({ emit }) => {
+      let step = 0;
+      let req = 0;
+      // 6 batches of 4 denials (= 24 total denials > MAX_DENIED_APPROVALS), separated by clean read steps
+      for (let batch = 0; batch < 6; batch += 1) {
+        for (let k = 0; k < 4; k += 1) {
+          step += 1;
+          req += 1;
+          emit('step/start', { turn: 1, step });
+          emit('tool/call', { name: 'fl_bash', callId: `d-${req}` });
+          emit('approval/asked', { id: `req-${req}`, toolName: 'fl_bash', callId: `d-${req}`, reason: 'denied' });
+          emit('approval/decided', { id: `req-${req}`, outcome: 'rejected' });
+          emit('tool/result', { callId: `d-${req}`, error: 'approval rejected' });
+          emit('step/end', { turn: 1, step });
+        }
+        step += 1;
+        emit('step/start', { turn: 1, step });
+        emit('tool/call', { name: 'read', callId: `ok-${batch}` });
+        emit('tool/result', { callId: `ok-${batch}`, message: { content: [{ type: 'tool-result', isError: false }] } });
+        emit('step/end', { turn: 1, step });
+      }
+      emit('assistant/message', { message: { content: [{ type: 'text', text: 'VERDICT: PASS\nFINDINGS:\n- none' }] } });
+      emit('turn/end', { reason: { kind: 'completed' } });
+    },
+  });
+  const registry = makeRegistry(fake);
+
+  const job = await registry.spawn({
+    task: 'long healthy read-only audit',
+    cwd: WORKSPACE,
+    permission: 'read-only',
+    on_approval: 'deny',
+    stall_timeout_sec: 0,
+  });
+  await job.promise;
+
+  assert.equal(job.status, 'done', `healthy intermittent denials must not trip breaker: ${job.error}`);
+  assert.equal(job.stopReason, 'completed');
+  assert.equal(job.approvalDenials, 24);
+  assert.equal(job.deniedApprovals.length, 20, 'ring buffer remains bounded to 20');
+  assert.equal(job.consecutiveApprovalDenials, 0);
+  assert.equal(fake.log.cancels.length, 0);
+});
+
+test("Issue #12: persistent turn hitting approval_denied_loop bumps turnEpoch, releases session to idle, and accepts next turn", async () => {
+  let turnNo = 0;
+  const fake = makeCtx({
+    onFollowup: async ({ emit }) => {
+      turnNo += 1;
+      if (turnNo === 1) {
+        for (let i = 1; i <= 4; i += 1) {
+          emit('step/start', { turn: 1, step: i });
+          emit('tool/call', { name: 'fl_bash', callId: `p-${i}` });
+          emit('approval/asked', { id: `p-req-${i}`, toolName: 'fl_bash', callId: `p-${i}`, reason: 'denied' });
+          emit('approval/decided', { id: `p-req-${i}`, outcome: 'rejected' });
+          emit('tool/result', { callId: `p-${i}`, error: 'approval rejected' });
+          emit('step/end', { turn: 1, step: i });
+        }
+        return never();
+      }
+      emit('assistant/message', { message: { content: [{ type: 'text', text: 'recovered on turn 2' }] } });
+      emit('turn/end', { reason: { kind: 'completed' } });
+    },
+  });
+  const registry = makeRegistry(fake);
+
+  const first = await registry.spawn({
+    persistent: true,
+    task: 'turn 1 denial loop',
+    cwd: WORKSPACE,
+    permission: 'read-only',
+    on_approval: 'deny',
+    max_approval_denials: 3,
+    turnTimeoutMs: 0,
+    stall_timeout_sec: 0,
+  });
+  const rec = registry.persistentSessions.get(first.sessionId);
+  const epochBefore = rec.turnEpoch;
+
+  assert.equal(await until(() => first.settled, 4000), true);
+  assert.equal(first.status, 'failed');
+  assert.equal(first.stopReason, 'approval_denied_loop');
+  assert.equal(first.approvalDenials, 3);
+  assert.equal(rec.status, 'idle');
+  assert.equal(rec.activeJob, null);
+  assert.equal(rec.handle, null);
+  assert.ok(rec.turnEpoch > epochBefore, 'approval_denied_loop must bump turnEpoch');
+
+  const second = await registry.spawnPersistentTurn({
+    sessionId: first.sessionId,
+    task: 'turn 2 clean',
+    permission: 'read-only',
+    on_approval: 'deny',
+  });
+  await second.promise;
+  assert.equal(second.status, 'done', `second turn after approval_denied_loop must succeed: ${second.error}`);
+  assert.equal(second.result, 'recovered on turn 2');
+  assert.equal(rec.status, 'idle');
+});
+
+test('Issue #12: installWorkerPromptGuidance injects read-only deny + final-step wrap-up sections and retires them on persistent turn switches', async () => {
+  const runAssembleChain = async (listeners, base) => {
+    const chain = listeners['system-prompt/assemble'] ?? [];
+    let idx = 0;
+    const invoke = async () => {
+      if (idx >= chain.length) return base;
+      const fn = chain[idx++];
+      return fn(base, undefined, invoke);
+    };
+    return invoke();
+  };
+
+  let turnNo = 0;
+  const snapshots = [];
+  const fake = makeCtx({
+    onFollowup: async ({ emit, record }) => {
+      turnNo += 1;
+      const built = fake.agents.get(record.sessionId);
+      // Model selection remains listener[0] for backward compatibility
+      const legacyAssembled = await built.listeners['system-prompt/assemble'][0]({}, undefined, async () => ({ variables: {} }));
+      assert.equal(legacyAssembled.variables.model, 'flash-model');
+
+      // Legacy mock without `sections` stays untouched across the entire chain
+      const noSections = await runAssembleChain(built.listeners, { variables: {} });
+      assert.equal(Object.hasOwn(noSections, 'sections'), false);
+
+      if (turnNo === 1) {
+        // Before step 1 (job.step === 0 < maxSteps: 2): read-only deny active, final-step NOT active
+        snapshots.push(await runAssembleChain(built.listeners, { sections: [{ name: 'base', order: 0, text: 'base' }], variables: {} }));
+        emit('step/start', { turn: 1, step: 1 });
+        emit('step/end', { turn: 1, step: 1 });
+        // Before step 2 (job.step === 1 -> nextStep 2 >= maxSteps: 2): BOTH sections active; duplicate name deduped
+        snapshots.push(await runAssembleChain(built.listeners, {
+          sections: [
+            { name: 'base', order: 0, text: 'base' },
+            { name: hubMod.STEP_BUDGET_FINAL_SECTION, order: 1, text: 'stale' },
+          ],
+          variables: {},
+        }));
+        emit('step/start', { turn: 1, step: 2 });
+        // Retry inside step 2 (job.step === 2): text must stay stable at "step 2 of 2"
+        snapshots.push(await runAssembleChain(built.listeners, { sections: [{ name: 'base', order: 0, text: 'base' }], variables: {} }));
+        emit('assistant/message', { message: { content: [{ type: 'text', text: 'VERDICT: PASS\nFINDINGS:\n- none' }] } });
+        emit('step/end', { turn: 1, step: 2 });
+        emit('turn/end', { reason: { kind: 'completed' } });
+        return;
+      }
+
+      // Turn 2: workspace-write + on_approval: 'abort' + max_steps: null
+      // First assemble retires both previously-committed sections; second emits neither
+      snapshots.push(await runAssembleChain(built.listeners, { sections: [{ name: 'base', order: 0, text: 'base' }], variables: {} }));
+      emit('step/start', { turn: 2, step: 1 });
+      snapshots.push(await runAssembleChain(built.listeners, { sections: [{ name: 'base', order: 0, text: 'base' }], variables: {} }));
+      emit('assistant/message', { message: { content: [{ type: 'text', text: 'turn 2 ok' }] } });
+      emit('step/end', { turn: 2, step: 1 });
+      emit('turn/end', { reason: { kind: 'completed' } });
+    },
+  });
+  const registry = makeRegistry(fake);
+
+  const t1 = await registry.spawn({
+    persistent: true,
+    task: 'bounded read-only audit',
+    cwd: WORKSPACE,
+    permission: 'read-only',
+    on_approval: 'deny',
+    max_steps: 2,
+    turnTimeoutMs: 0,
+    stall_timeout_sec: 0,
+  });
+  await t1.promise;
+  assert.equal(t1.status, 'done');
+
+  const t2 = await registry.spawnPersistentTurn({
+    sessionId: t1.sessionId,
+    task: 'follow-up write turn',
+    permission: 'workspace-write',
+    on_approval: 'abort',
+    max_steps: null,
+  });
+  await t2.promise;
+  assert.equal(t2.status, 'done');
+
+  const findSec = (snap, name) => snap.sections.filter((s) => s.name === name);
+
+  // Snapshot 0: Turn 1 step 1 -> readonly-deny active, step-budget-final absent
+  const ro0 = findSec(snapshots[0], hubMod.READONLY_DENY_GUIDANCE_SECTION);
+  assert.equal(ro0.length, 1);
+  assert.equal(ro0[0].interpolate, false);
+  assert.equal(ro0[0].retire, undefined);
+  assert.match(ro0[0].text, /python -c/i);
+  assert.match(ro0[0].text, /consecutive approval denials/i);
+  assert.equal(findSec(snapshots[0], hubMod.STEP_BUDGET_FINAL_SECTION).length, 0);
+
+  // Snapshot 1: Turn 1 final step -> both active, deduped to 1 entry each
+  const final1 = findSec(snapshots[1], hubMod.STEP_BUDGET_FINAL_SECTION);
+  assert.equal(final1.length, 1);
+  assert.equal(final1[0].interpolate, false);
+  assert.equal(final1[0].retire, undefined);
+  assert.match(final1[0].text, /step 2 of 2/);
+  assert.match(final1[0].text, /Do not call any more tools/i);
+
+  // Snapshot 2: Turn 1 retry inside step 2 -> identical text "step 2 of 2"
+  const final2 = findSec(snapshots[2], hubMod.STEP_BUDGET_FINAL_SECTION);
+  assert.equal(final2.length, 1);
+  assert.equal(final2[0].text, final1[0].text);
+
+  // Snapshot 3: Turn 2 step 1 -> both retired explicitly
+  const roRetire = findSec(snapshots[3], hubMod.READONLY_DENY_GUIDANCE_SECTION);
+  const finalRetire = findSec(snapshots[3], hubMod.STEP_BUDGET_FINAL_SECTION);
+  assert.equal(roRetire.length, 1);
+  assert.equal(roRetire[0].retire, true);
+  assert.equal(roRetire[0].interpolate, false);
+  assert.equal(finalRetire.length, 1);
+  assert.equal(finalRetire[0].retire, true);
+  assert.equal(finalRetire[0].interpolate, false);
+
+  // Snapshot 4: Turn 2 step 1 second assemble -> neither emitted again
+  assert.equal(findSec(snapshots[4], hubMod.READONLY_DENY_GUIDANCE_SECTION).length, 0);
+  assert.equal(findSec(snapshots[4], hubMod.STEP_BUDGET_FINAL_SECTION).length, 0);
 });

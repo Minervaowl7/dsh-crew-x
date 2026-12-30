@@ -28,6 +28,7 @@ import {
 import {
   isJobLive,
   resetJobForAclDegrade,
+  resolveMaxApprovalDenials,
   resolveOnApproval,
   resolveOptionalCount,
   resolveStallTimeoutSec,
@@ -151,6 +152,88 @@ export function installModelSelection(agentCtx, selection) {
     selection.assembled = selected;
     if (selected === undefined) return assembled;
     return { ...assembled, variables: { ...assembled.variables, provider: selected.provider, model: selected.model } };
+  });
+}
+
+export const READONLY_DENY_GUIDANCE_SECTION = 'dsh-crew:readonly-deny-guidance';
+export const STEP_BUDGET_FINAL_SECTION = 'dsh-crew:step-budget-final';
+
+/**
+ * Inject turn-scoped worker guidance into DSH's `system-prompt/assemble` hook:
+ * 1. Under `permission === 'read-only'` + `onApproval === 'deny'`, explain that
+ *    escalated shell commands (such as inline `python -c` / `node -e` / heredocs)
+ *    auto-reject under `approval/policy: never`, so the worker pivots immediately
+ *    to read-only file/search tools instead of probing syntax variants.
+ * 2. When a caller sets `max_steps`, warn the model on its final allowed step
+ *    (`job.step + 1 >= job.maxSteps`) before the LLM call runs so it can stop
+ *    calling tools and emit its full final summary rather than losing all work
+ *    to a hard `budget_exceeded` abort on step `maxSteps + 1`.
+ *
+ * Emitted sections are explicitly retired (`retire: true`) if a later turn on
+ * the same persistent session no longer matches the condition.
+ */
+export function installWorkerPromptGuidance(agentCtx, getJob) {
+  const emitted = new Set();
+  agentCtx.on('system-prompt/assemble', async (_assembly, _cause, next) => {
+    const assembled = await next();
+    if (!assembled || typeof assembled !== 'object' || !Array.isArray(assembled.sections)) {
+      return assembled;
+    }
+    const job = typeof getJob === 'function' ? getJob() : getJob;
+    if (!job || job.settled || job._aborting || job._aclDegrading) {
+      return assembled;
+    }
+
+    const wantReadOnlyDeny = job.permission === 'read-only' && job.onApproval === 'deny';
+    const wantFinalStep = Number.isInteger(job.maxSteps)
+      && job.maxSteps > 0
+      && ((job.step ?? 0) + 1) >= job.maxSteps;
+
+    const updates = [];
+    if (wantReadOnlyDeny) {
+      emitted.add(READONLY_DENY_GUIDANCE_SECTION);
+      updates.push({
+        name: READONLY_DENY_GUIDANCE_SECTION,
+        order: 950,
+        interpolate: false,
+        text: 'Read-only auto-deny policy: this session runs with sandbox/mode=read-only and approval/policy=never. Shell commands that require approval (including inline interpreter invocations such as python -c, node -e, or heredocs, writes, and out-of-sandbox commands) are automatically rejected without review. Do not retry rejected commands with alternate flags or syntax; switch immediately to read-only file and search tools (read, grep, glob, or safe read-only commands). Repeated consecutive approval denials will abort the job.',
+      });
+    } else if (emitted.has(READONLY_DENY_GUIDANCE_SECTION)) {
+      emitted.delete(READONLY_DENY_GUIDANCE_SECTION);
+      updates.push({
+        name: READONLY_DENY_GUIDANCE_SECTION,
+        order: 950,
+        retire: true,
+        interpolate: false,
+        text: 'The earlier read-only auto-deny policy guidance no longer applies for this turn.',
+      });
+    }
+
+    if (wantFinalStep) {
+      const currentStep = Math.min((job.step ?? 0) + 1, job.maxSteps);
+      emitted.add(STEP_BUDGET_FINAL_SECTION);
+      updates.push({
+        name: STEP_BUDGET_FINAL_SECTION,
+        order: 951,
+        interpolate: false,
+        text: `Final step budget notice: this is step ${currentStep} of ${job.maxSteps}, the final allowed step for this task. Do not call any more tools. Immediately write your complete final response based on what you have already inspected, including the required summary block (VERDICT/FINDINGS or CHANGED/VERIFIED/UNVERIFIED), and list any uninspected gaps under NEEDS_INFO or UNVERIFIED.`,
+      });
+    } else if (emitted.has(STEP_BUDGET_FINAL_SECTION)) {
+      emitted.delete(STEP_BUDGET_FINAL_SECTION);
+      updates.push({
+        name: STEP_BUDGET_FINAL_SECTION,
+        order: 951,
+        retire: true,
+        interpolate: false,
+        text: 'The earlier final-step budget limit no longer applies for this turn; normal tool use is allowed.',
+      });
+    }
+
+    if (updates.length === 0) return assembled;
+    const updateNames = new Set(updates.map((section) => section.name));
+    const sections = assembled.sections.filter((section) => !updateNames.has(section?.name));
+    sections.push(...updates);
+    return { ...assembled, sections };
   });
 }
 
@@ -309,6 +392,8 @@ export async function spawnOneShot(registry, {
   maxSteps,
   max_output_tokens,
   maxOutputTokens,
+  max_approval_denials,
+  maxApprovalDenials,
   report_dir,
   inline_max_chars,
   inlineMaxChars,
@@ -386,6 +471,12 @@ export async function spawnOneShot(registry, {
   const resolvedMaxOutputTokens = (max_output_tokens !== undefined || maxOutputTokens !== undefined)
     ? resolveOptionalCount([{ value: max_output_tokens }, { value: maxOutputTokens }])
     : resolveOptionalCount([{ value: cfg.max_output_tokens }]);
+  const resolvedMaxApprovalDenials = resolveMaxApprovalDenials([
+    { value: max_approval_denials },
+    { value: maxApprovalDenials },
+    { value: cfg.max_approval_denials },
+    { value: registry.maxApprovalDenials },
+  ]);
 
   /** @type {JobRecord} */
   const job = {
@@ -410,7 +501,11 @@ export async function spawnOneShot(registry, {
     streamState: 'idle',
     blockedAction: null,
     approvalDenials: 0,
+    consecutiveApprovalDenials: 0,
     deniedApprovals: [],
+    _hadApprovalDenialInStep: false,
+    _inStep: false,
+    _lastDeniedCallId: null,
     aclDetected: false,
     _allowAutoDegrade: false,
     _aclDegrading: false,
@@ -422,6 +517,7 @@ export async function spawnOneShot(registry, {
     onApproval: resolvedOnApproval,
     maxSteps: resolvedMaxSteps,
     maxOutputTokens: resolvedMaxOutputTokens,
+    maxApprovalDenials: resolvedMaxApprovalDenials,
     report_dir: nonBlank(report_dir),
     inline_max_chars: resolveOffloadInlineMaxChars(inline_max_chars, inlineMaxChars),
     inline_limit: resolveOffloadInlineLimit(inline_limit, inlineLimit),
@@ -461,6 +557,7 @@ export async function spawnOneShot(registry, {
         },
         setup: async (agentCtx, agent) => {
           installModelSelection(agentCtx, { current: selection, assembled: undefined });
+          installWorkerPromptGuidance(agentCtx, () => (attemptActive ? job : null));
           if (presets !== undefined) await presets.mount(agentCtx, presetId);
           if (registry.ctx.get('agentTeams') !== undefined) {
             await disableAgentTeamInSetup(registry, agentCtx, agent);
@@ -616,7 +713,11 @@ export async function spawnOneShot(registry, {
       job.streamState = 'idle';
       job.blockedAction = null;
       job.approvalDenials = 0;
+      job.consecutiveApprovalDenials = 0;
       job.deniedApprovals = [];
+      job._hadApprovalDenialInStep = false;
+      job._inStep = false;
+      job._lastDeniedCallId = null;
       job.aclDetected = false;
       job._aclDegrading = false;
       job._allowAutoDegrade = false;

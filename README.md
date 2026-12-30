@@ -464,7 +464,7 @@ Exit codes: `0` settled · `1` bad arguments, unreachable Hub, or all requested 
   "custom_tiers": [],                                // Custom named tiers [{ id, provider, model, preset }] (explicit opt-in)
   "report_dir": "",                                  // Empty = <cwd>/.dsh-reports/
   "stall_timeout_sec": 180,                          // Silence watchdog in seconds on session/event + meaningful assistant-stream chunks (0 disables; MCP/config max 7200, internal hub clamp 86400)
-  "on_approval": "abort",                            // abort | deny | wait (deny is for unattended read-only + max_steps/max_output_tokens; avoid as global default for Windows auto writes)
+  "on_approval": "abort",                            // abort | deny | wait (deny is for unattended read-only; built-in 5 consecutive denials circuit breaker, no max_steps needed; avoid as global default for Windows auto writes)
   "max_steps": null,                                 // Hard step cap (null = unlimited)
   "max_output_tokens": null,                         // Hard output token cap (null = unlimited)
   "inline_max_chars": 50000,                         // >0 threshold | 0 force offload | -1 inline full body (skips disk write for done; non-done still writes report)

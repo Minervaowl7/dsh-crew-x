@@ -22,6 +22,9 @@ export const DEFAULT_STALL_TIMEOUT_SEC = 180;
 /** Maximum denied-approval audit records retained per job. */
 export const MAX_DENIED_APPROVALS = 20;
 
+/** Consecutive denied approvals under `on_approval: 'deny'` before aborting as a denial loop (`0` disables). */
+export const DEFAULT_MAX_CONSECUTIVE_APPROVAL_DENIALS = 5;
+
 export const MAX_STALL_TIMEOUT_SEC = 86_400;
 
 /**
@@ -64,7 +67,7 @@ export const FILE_MUTATION_OPERATIONS = new Set([
 ]);
 
 /** Stop reasons after which the underlying handle may be wedged or still draining. */
-const ABNORMAL_ABORT_REASONS = new Set(['stalled', 'timeout', 'approval_required', 'budget_exceeded', 'cancelled']);
+const ABNORMAL_ABORT_REASONS = new Set(['stalled', 'timeout', 'approval_required', 'approval_denied_loop', 'budget_exceeded', 'cancelled']);
 
 /** True while a job is still active and has not settled, aborted, cancelled, or paused for input. */
 export function isJobLive(job) {
@@ -193,6 +196,24 @@ export function resolveOptionalCount(candidates) {
     return Math.floor(n);
   }
   return null;
+}
+
+/**
+ * Resolve the consecutive denied-approval circuit-breaker limit for
+ * `on_approval: 'deny'` (`0` disables).
+ *
+ * Non-numeric, blank, negative, or fractional `< 1` values fall through so a
+ * typo can never silently switch the denial-loop circuit breaker off.
+ */
+export function resolveMaxApprovalDenials(candidates, fallback = DEFAULT_MAX_CONSECUTIVE_APPROVAL_DENIALS) {
+  for (const { value } of candidates) {
+    const n = numericCandidate(value);
+    if (n === null || n < 0) continue;
+    if (n === 0) return 0;
+    if (n < 1) continue;
+    return Math.floor(n);
+  }
+  return fallback;
 }
 
 /**

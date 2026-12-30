@@ -639,3 +639,57 @@ test("persistent auto + on_approval: 'deny' degrades onto -wt session and re-app
   const wtPolicyAppends = fake.log.appends.filter((a) => a.sessionId === `${turn.sessionId}-wt` && a.type === 'approval/policy');
   assert.deepEqual(wtPolicyAppends.map((a) => a.policy), ['never']);
 });
+
+test("Issue #12: auto + on_approval: 'deny' resets consecutiveApprovalDenials on worktree degrade retry", async () => {
+  const worktreePath = join(ISOLATED_HOME, 'wt-oneshot-deny-streak');
+  const worktreeCalls = [];
+
+  const fake = makeCtx({
+    onFollowup: async ({ emit, record }) => {
+      if (samePath(record.cwd, worktreePath)) {
+        // 3 consecutive denials in the worktree (< limit 5) would have tripped if pre-degrade streak leaked
+        for (let i = 1; i <= 3; i += 1) {
+          emit('step/start', { turn: 1, step: i });
+          emit('tool/call', { name: 'fl_bash', callId: `wt-s-${i}` });
+          emit('approval/asked', { id: `req-wt-s-${i}`, toolName: 'fl_bash', callId: `wt-s-${i}`, reason: 'denied' });
+          emit('approval/decided', { id: `req-wt-s-${i}`, outcome: 'rejected' });
+          emit('tool/result', { callId: `wt-s-${i}`, error: 'approval rejected' });
+          emit('step/end', { turn: 1, step: i });
+        }
+        emit('assistant/message', { message: { content: [{ type: 'text', text: 'completed after streak reset' }] } });
+        emit('turn/end', { reason: { kind: 'completed' } });
+        return;
+      }
+      // 3 denials on first attempt, then ACL failure triggers worktree degrade
+      for (let i = 1; i <= 3; i += 1) {
+        emit('step/start', { turn: 1, step: i });
+        emit('tool/call', { name: 'fl_bash', callId: `pre-${i}` });
+        emit('approval/asked', { id: `req-pre-${i}`, toolName: 'fl_bash', callId: `pre-${i}`, reason: 'denied' });
+        emit('approval/decided', { id: `req-pre-${i}`, outcome: 'rejected' });
+        emit('tool/result', { callId: `pre-${i}`, error: 'approval rejected' });
+        emit('step/end', { turn: 1, step: i });
+      }
+      emit('tool/call', { name: 'bash', callId: 'acl-1' });
+      emit('tool/result', { callId: 'acl-1', error: { name: 'Win32Error', message: ACL_MESSAGE } });
+      emit('approval/asked', { id: 'req-acl-s1', toolName: 'bash', callId: 'acl-1', reason: 'need danger-full-access' });
+      return never();
+    },
+  });
+  const registry = makeRegistry(fake);
+
+  const job = await registry.spawn({
+    task: 'auto deny streak reset on degrade',
+    cwd: WORKSPACE,
+    permission: 'auto',
+    on_approval: 'deny',
+    createWorktree: worktreeMock(worktreePath, worktreeCalls),
+    stall_timeout_sec: 0,
+  });
+  await job.promise;
+  assert.equal(await until(() => job.settled, 4000), true);
+
+  assert.equal(worktreeCalls.length, 1);
+  assert.equal(job.status, 'done', `worktree retry must reset denial streak: ${job.error}`);
+  assert.equal(job.approvalDenials, 3);
+  assert.equal(job.consecutiveApprovalDenials, 3);
+});

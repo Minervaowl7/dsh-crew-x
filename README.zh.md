@@ -463,7 +463,7 @@ node scripts/dsh-watch.mjs --job <id1[,id2...]> [--mode all|any] [--coalesce <se
   "custom_tiers": [],                                // 自定义命名档位 [{ id, provider, model, preset }]（仅显式按需启用）
   "report_dir": "",                                  // 留空则写入 <cwd>/.dsh-reports/
   "stall_timeout_sec": 180,                          // 无 session/event 或有效 assistant-stream 分片进度时的停滞看门狗秒数（0 关闭；MCP/配置上限 7200，Hub 内部上限 86400）
-  "on_approval": "abort",                            // abort | deny | wait（deny 主推无人值守 read-only 并建议搭配 max_steps/max_output_tokens；勿作 Windows auto 写任务全局默认）
+  "on_approval": "abort",                            // abort | deny | wait（deny 主推无人值守 read-only，内置连续 5 次拒绝自动熔断无需绑 max_steps；勿作 Windows auto 写任务全局默认）
   "max_steps": null,                                 // 单次任务步数上限（null 不限）
   "max_output_tokens": null,                         // 单次任务输出 Token 上限（null 不限）
   "inline_max_chars": 50000,                         // >0 阈值 | 0 强制落档 | -1 全量内联（done 跳过写盘，非 done 仍写诊断报告）

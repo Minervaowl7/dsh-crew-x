@@ -135,6 +135,17 @@ export function applyStreamFrame(job, frame) {
   return frame.type;
 }
 
+function activeToolNameFor(activeTools, callId) {
+  if (!(activeTools instanceof Map)) return null;
+  if (callId !== null && activeTools.has(callId)) return activeTools.get(callId) ?? null;
+  const anonKey = [...activeTools.keys()].find((k) => typeof k === 'symbol');
+  if (callId === null && anonKey !== undefined) return activeTools.get(anonKey) ?? null;
+  if (activeTools.size === 1 && (callId === null || anonKey !== undefined)) {
+    return [...activeTools.values()][0] ?? null;
+  }
+  return null;
+}
+
 function retireActiveTool(activeTools, callId) {
   if (!(activeTools instanceof Map)) return null;
   if (callId !== null && activeTools.has(callId)) {
@@ -172,6 +183,9 @@ export function applyJobEvent(job, event, markAcl) {
       job.reasonDetail = undefined;
       job.streamState = 'idle';
       job.currentTool = null;
+      job._inStep = false;
+      job._hadApprovalDenialInStep = false;
+      job._lastDeniedCallId = null;
       job._activeTools?.clear?.();
       break;
     case 'step/start':
@@ -179,9 +193,14 @@ export function applyJobEvent(job, event, markAcl) {
       job.step = event.data?.step ?? job.step;
       job.streamState = 'idle';
       job.currentTool = null;
+      job._inStep = true;
+      job._hadApprovalDenialInStep = false;
       job._activeTools?.clear?.();
       break;
     case 'step/end':
+      if (!job._hadApprovalDenialInStep) job.consecutiveApprovalDenials = 0;
+      job._hadApprovalDenialInStep = false;
+      job._inStep = false;
       job.currentTool = null;
       job._activeTools?.clear?.();
       job.streamState = 'idle';
@@ -228,7 +247,22 @@ export function applyJobEvent(job, event, markAcl) {
         recordModifiedPaths(job._modifiedFilesSet, { pendingPath, metaPaths, cwd: job.cwd ?? null });
         job.modifiedFiles = [...job._modifiedFilesSet];
       }
+      const completedTool = activeToolNameFor(job._activeTools, callId);
       job.currentTool = retireActiveTool(job._activeTools, callId);
+      // In real DSH runs (`_inStep === true`), the streak resets on `step/end`
+      // only when the whole step was denial-free, so PTC `run_code` scripts (or
+      // parallel tool batches) that mix a succeeding tool with a denied `fl_bash`
+      // cannot hide a denial loop. Step-less flows still reset on a genuine
+      // non-`run_code` tool success that was not the denied call itself.
+      if (
+        !job._inStep
+        && !failed
+        && completedTool !== 'run_code'
+        && (callId === null || callId !== job._lastDeniedCallId)
+      ) {
+        job.consecutiveApprovalDenials = 0;
+        job._hadApprovalDenialInStep = false;
+      }
       break;
     }
     case 'assistant/message': {
@@ -260,6 +294,8 @@ export function applyJobEvent(job, event, markAcl) {
     case 'turn/end':
       job.streamState = 'idle';
       job.currentTool = null;
+      job._inStep = false;
+      job._hadApprovalDenialInStep = false;
       job._activeTools?.clear?.();
       if (detectWindowsAclFailure(event.data?.reason)) markAcl();
       job.stopReason = event.data?.reason?.kind ?? null;
@@ -541,11 +577,43 @@ export async function abortForBudget(registry, job, rec = null, reason = 'budget
 }
 
 /**
+ * Stop an `on_approval: 'deny'` job caught in a consecutive approval-denial loop.
+ *
+ * Keeps `deny` independent from hard `max_steps` caps: a healthy read-only audit
+ * can run as many steps as needed while an unrecovered denial streak fails fast
+ * with `stopReason: 'approval_denied_loop'`, preserving `approvalDenials`,
+ * `deniedApprovals`, `modifiedFiles`, `tokens`, and partial `texts`.
+ */
+export async function abortForApprovalDenialLoop(registry, job, rec = null, reason = 'approval denial loop') {
+  if (!job || job.settled || job._aborting) return;
+  job._aborting = true;
+  registry.clearStallWatchdog(job);
+  try { job.handle?.agent?.cancel?.({ kind: 'hook', reason: 'approval_denied_loop' }); } catch {}
+  const handle = job.handle;
+  job.handle = null;
+  if (rec !== null && rec !== undefined && rec.handle === handle) rec.handle = null;
+  let timedOut = false;
+  try {
+    timedOut = await registry.disposeJobHandle(job, handle, { publish: false });
+  } finally {
+    settleJob(registry, job, {
+      status: 'failed',
+      stopReason: 'approval_denied_loop',
+      error: reason,
+      result: job.texts.at(-1) ?? '',
+      rec,
+    });
+    if (timedOut) registry.publish();
+  }
+}
+
+/**
  * React to an `approval/asked` session event according to `job.onApproval`:
  * - `'wait'`: record `blockedAction` and keep waiting for an external decision.
  * - `'deny'`: DSH's `approval/policy: 'never'` auto-rejects in-band; record
- *   the bounded denial audit (`approvalDenials`, `deniedApprovals`) and let
- *   the worker continue with allowed tools.
+ *   the bounded denial audit (`approvalDenials`, `deniedApprovals`), trip the
+ *   consecutive denial-loop circuit breaker if the streak hits
+ *   `job.maxApprovalDenials`, and otherwise let the worker continue.
  * - `'abort'` (default, fail-closed): cancel and dispose the runtime and settle
  *   with `stopReason: 'approval_required'`, preserving `modifiedFiles` and
  *   partial `texts`.
@@ -584,10 +652,24 @@ export async function handleApprovalAsked(registry, job, event, rec = null) {
   }
   if (job.onApproval === 'deny') {
     job.approvalDenials = (job.approvalDenials ?? 0) + 1;
+    job.consecutiveApprovalDenials = (job.consecutiveApprovalDenials ?? 0) + 1;
+    job._hadApprovalDenialInStep = true;
+    job._lastDeniedCallId = action.callId ?? null;
     if (!Array.isArray(job.deniedApprovals)) job.deniedApprovals = [];
     job.deniedApprovals.push(action);
     if (job.deniedApprovals.length > MAX_DENIED_APPROVALS) {
       job.deniedApprovals.splice(0, job.deniedApprovals.length - MAX_DENIED_APPROVALS);
+    }
+    const limit = job.maxApprovalDenials;
+    if (Number.isInteger(limit) && limit > 0 && job.consecutiveApprovalDenials >= limit) {
+      const toolLabel = action.toolName ?? 'action';
+      const reason = `approval denial loop: ${job.consecutiveApprovalDenials} consecutive denied approvals (limit ${limit}; last tool: ${toolLabel})`;
+      if (typeof registry?.abortForApprovalDenialLoop === 'function') {
+        await registry.abortForApprovalDenialLoop(job, rec, reason);
+      } else {
+        await abortForApprovalDenialLoop(registry, job, rec, reason);
+      }
+      return;
     }
     registry.publish();
     return;

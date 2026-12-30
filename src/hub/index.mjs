@@ -29,6 +29,7 @@ import {
 } from '../result-offload.mjs';
 import {
   DEFAULT_DISPOSE_TIMEOUT_MS,
+  DEFAULT_MAX_CONSECUTIVE_APPROVAL_DENIALS,
   DEFAULT_STALL_TIMEOUT_SEC,
   DISPOSE_TIMEOUT_WARNING,
   MAX_DENIED_APPROVALS,
@@ -40,6 +41,7 @@ import {
   isTurnLive,
   pendingWritePath,
   resetJobForAclDegrade,
+  resolveMaxApprovalDenials,
   resolveOnApproval,
   resolveOptionalCount,
   resolveStallTimeoutSec,
@@ -62,6 +64,7 @@ import {
   clearStallWatchdog as clearStallWatchdogImpl,
   fireStallWatchdog as fireStallWatchdogImpl,
   abortForBudget as abortForBudgetImpl,
+  abortForApprovalDenialLoop as abortForApprovalDenialLoopImpl,
   handleApprovalAsked as handleApprovalAskedImpl,
   clearTurnWatchdog as clearTurnWatchdogImpl,
   stillOwnsTurn as stillOwnsTurnImpl,
@@ -69,6 +72,9 @@ import {
   fireTurnWatchdog as fireTurnWatchdogImpl,
 } from './watchdogs.mjs';
 import {
+  READONLY_DENY_GUIDANCE_SECTION,
+  STEP_BUDGET_FINAL_SECTION,
+  installWorkerPromptGuidance,
   nonBlank,
   resolveDefaultEffort,
   unattendedQuestion,
@@ -99,17 +105,22 @@ import { mountHubRoutes } from './routes.mjs';
 // Re-export lifecycle guards so callers (and tests) keep one entry point.
 export {
   DEFAULT_DISPOSE_TIMEOUT_MS,
+  DEFAULT_MAX_CONSECUTIVE_APPROVAL_DENIALS,
   DEFAULT_STALL_TIMEOUT_SEC,
   DISPOSE_TIMEOUT_WARNING,
   MAX_DENIED_APPROVALS,
   MAX_STALL_TIMEOUT_SEC,
+  READONLY_DENY_GUIDANCE_SECTION,
+  STEP_BUDGET_FINAL_SECTION,
   WRITE_TOOLS,
   disposeHandleBounded,
   dshApprovalPolicyFor,
+  installWorkerPromptGuidance,
   isJobLive,
   isTurnLive,
   pendingWritePath,
   resetJobForAclDegrade,
+  resolveMaxApprovalDenials,
   resolveOnApproval,
   resolveOptionalCount,
   resolveStallTimeoutSec,
@@ -527,6 +538,10 @@ export class WorkerRegistry {
 
   abortForBudget(job, rec = null, reason = 'budget exceeded') {
     return abortForBudgetImpl(this, job, rec, reason);
+  }
+
+  abortForApprovalDenialLoop(job, rec = null, reason = 'approval denial loop') {
+    return abortForApprovalDenialLoopImpl(this, job, rec, reason);
   }
 
   handleApprovalAsked(job, event, rec = null) {

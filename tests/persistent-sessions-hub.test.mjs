@@ -2531,3 +2531,48 @@ test('R8-7: deny -> abort -> external write never -> abort appends [never, ask, 
     ['never', 'ask', 'ask'],
   );
 });
+
+test('Issue #12: recoverPersistentSessionOnce installs worker prompt guidance on resumed handles', async () => {
+  let assembledOnResume = null;
+  const fake = makeCtx({
+    onResume({ options, buildAgent, setupCtx }) {
+      const built = buildAgent(
+        { sessionId: options.resumeSessionId, meta: { cwd: ISOLATED_HOME } },
+        { cwd: ISOLATED_HOME, agentPreset: 'flash-preset' },
+        [{ type: 'turn/end', data: { reason: { kind: 'completed' } } }],
+      );
+      return options.setup(setupCtx(built)).then(() => {
+        fake.log.creates.push(built.record);
+        return { agent: built.agent, async dispose() {} };
+      });
+    },
+    onFollowup: async ({ emit, record }) => {
+      const built = fake.agents.get(record.sessionId);
+      const chain = built.listeners['system-prompt/assemble'] ?? [];
+      let idx = 0;
+      const base = { sections: [{ name: 'base', order: 0, text: 'base' }], variables: {} };
+      const run = async () => (idx >= chain.length ? base : chain[idx++](base, undefined, run));
+      assembledOnResume = await run();
+      emit('assistant/message', { message: { content: [{ type: 'text', text: 'resumed ok' }] } });
+      emit('turn/end', { reason: { kind: 'completed' } });
+    },
+  });
+  const registry = makeRegistry(fake);
+
+  const rec = await registry.recoverPersistentSessionOnce('session-issue12-resume', { cwd: ISOLATED_HOME });
+  assert.ok(rec);
+  const turn = await registry.spawnPersistentTurn({
+    sessionId: 'session-issue12-resume',
+    task: 'read-only resume audit',
+    cwd: ISOLATED_HOME,
+    permission: 'read-only',
+    on_approval: 'deny',
+    max_steps: 1,
+  });
+  await turn.promise;
+
+  assert.equal(turn.status, 'done');
+  const names = (assembledOnResume?.sections ?? []).map((s) => s.name);
+  assert.ok(names.includes('dsh-crew:readonly-deny-guidance'));
+  assert.ok(names.includes('dsh-crew:step-budget-final'));
+});

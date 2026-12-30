@@ -26,6 +26,7 @@ import {
   isJobLive,
   isTurnLive,
   resetJobForAclDegrade,
+  resolveMaxApprovalDenials,
   resolveOnApproval,
   resolveOptionalCount,
   resolveStallTimeoutSec,
@@ -53,6 +54,7 @@ import {
   resolveOffloadInlineLimit,
   resolveDefaultEffort,
   installModelSelection,
+  installWorkerPromptGuidance,
   userMessage,
 } from './one-shot-runner.mjs';
 
@@ -189,12 +191,13 @@ export async function openAgentHandle(registry, rec, { attemptCwd, attemptSessio
     agentOptions: registry.agentOptionsFor(rec),
     setup: async (agentCtx, agent) => {
       installModelSelection(agentCtx, rec.selectionRef);
+      const job = () => (handleRef.current !== null && rec.handle === handleRef.current ? rec.activeJob : null);
+      installWorkerPromptGuidance(agentCtx, job);
       const presets = registry.ctx.get('agentPresets');
       if (presets !== undefined) await presets.mount(agentCtx, presetId);
       if (registry.ctx.get('agentTeams') !== undefined) {
         await disableAgentTeamInSetup(registry, agentCtx, agent);
       }
-      const job = () => (handleRef.current !== null && rec.handle === handleRef.current ? rec.activeJob : null);
       installWorkerQuestionHandoff(agentCtx, job, () => registry.publish());
       registry.installRecordEventListeners(
         rec,
@@ -427,6 +430,13 @@ export function startPersistentTurn(registry, rec, spec) {
   const resolvedMaxOutputTokens = (spec.max_output_tokens !== undefined || spec.maxOutputTokens !== undefined)
     ? resolveOptionalCount([{ value: spec.max_output_tokens }, { value: spec.maxOutputTokens }])
     : resolveOptionalCount([{ value: cfg.max_output_tokens }]);
+  const resolvedMaxApprovalDenials = resolveMaxApprovalDenials([
+    { value: spec.max_approval_denials },
+    { value: spec.maxApprovalDenials },
+    { value: rec.maxApprovalDenials },
+    { value: cfg.max_approval_denials },
+    { value: registry.maxApprovalDenials },
+  ]);
 
   /** @type {JobRecord} */
   const job = {
@@ -459,7 +469,11 @@ export function startPersistentTurn(registry, rec, spec) {
     streamState: 'idle',
     blockedAction: null,
     approvalDenials: 0,
+    consecutiveApprovalDenials: 0,
     deniedApprovals: [],
+    _hadApprovalDenialInStep: false,
+    _inStep: false,
+    _lastDeniedCallId: null,
     modifiedFiles: [],
     _modifiedFilesSet: new Set(),
     _pendingWriteCalls: new Map(),
@@ -468,6 +482,7 @@ export function startPersistentTurn(registry, rec, spec) {
     onApproval: resolvedOnApproval,
     maxSteps: resolvedMaxSteps,
     maxOutputTokens: resolvedMaxOutputTokens,
+    maxApprovalDenials: resolvedMaxApprovalDenials,
     report_dir: nonBlank(spec.report_dir),
     inline_max_chars: resolveOffloadInlineMaxChars(spec.inline_max_chars, spec.inlineMaxChars),
     inline_limit: resolveOffloadInlineLimit(spec.inline_limit, spec.inlineLimit),
@@ -565,7 +580,11 @@ export function startPersistentTurn(registry, rec, spec) {
     job.streamState = 'idle';
     job.blockedAction = null;
     job.approvalDenials = 0;
+    job.consecutiveApprovalDenials = 0;
     job.deniedApprovals = [];
+    job._hadApprovalDenialInStep = false;
+    job._inStep = false;
+    job._lastDeniedCallId = null;
     job.aclDetected = false;
     job._aclDegrading = false;
     job._allowAutoDegrade = false;
@@ -853,13 +872,14 @@ export async function recoverPersistentSessionOnce(registry, sessionId, spec = {
           throw fail(err?.message ?? String(err));
         }
         installModelSelection(agentCtx, rec.selectionRef);
+        const jobOrGetter = () => (handleRef.current !== null && rec.handle === handleRef.current ? rec.activeJob : null);
+        installWorkerPromptGuidance(agentCtx, jobOrGetter);
         const presets = registry.ctx.get('agentPresets');
         const persistedPreset = persistedPresetFromLog ?? rec.preset ?? undefined;
         if (persistedPreset !== undefined && persistedPreset !== null) rec.preset = persistedPreset;
         if (presets !== undefined && persistedPreset !== undefined && persistedPreset !== null) {
           await presets.mount(agentCtx, persistedPreset);
         }
-        const jobOrGetter = () => (handleRef.current !== null && rec.handle === handleRef.current ? rec.activeJob : null);
         installWorkerQuestionHandoff(agentCtx, jobOrGetter, () => registry.publish());
         registry.installRecordEventListeners(
           rec,
